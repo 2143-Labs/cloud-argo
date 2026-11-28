@@ -20,9 +20,10 @@ spec:
   source:
     repoURL: https://github.com/2143-Labs/cloud-argo.git
     targetRevision: main
+    # Only the top level of apps/ (directory recursion is off by default;
+    # spelling out `recurse: false` makes Argo report the object as drifted,
+    # because the API server drops the empty `directory` block).
     path: apps
-    directory:
-      recurse: false
   destination:
     server: https://kubernetes.default.svc
     namespace: argocd
