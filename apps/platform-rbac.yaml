@@ -1,0 +1,29 @@
+# Who may administer the cluster when signing in with Pocket ID. The API
+# server prefixes OIDC groups with `oidc:` (dotfiles
+# nixos/platform/apiserver-oidc.nix), so the Pocket ID group platform-admins
+# arrives as oidc:platform-admins. The k3s admin certificate keeps working
+# alongside it.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: platform-rbac
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "-6"
+spec:
+  project: platform
+  source:
+    repoURL: https://github.com/2143-Labs/cloud-argo.git
+    targetRevision: main
+    path: platform/rbac
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: default
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - ServerSideApply=true

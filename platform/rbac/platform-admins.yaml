@@ -1,0 +1,15 @@
+# Members of the Pocket ID group platform-admins are cluster-admin.
+# Tenant groups (oidc:tenant-<name>) are bound per namespace by the tenant
+# chart, never here.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: oidc-platform-admins
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: "oidc:platform-admins"
