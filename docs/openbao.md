@@ -49,6 +49,7 @@ are **no unseal keys**; `operator init` asks for recovery shares instead.
 
 ```sh
 kubectl -n openbao exec -it openbao-0 -- \
+  env BAO_ADDR=https://127.0.0.1:8200 BAO_CACERT=/openbao/tls/ca.crt \
   bao operator init -recovery-shares=5 -recovery-threshold=3
 ```
 
@@ -61,7 +62,7 @@ Then, with the root token in `BAO_TOKEN`:
 ```sh
 kubectl -n openbao cp scripts/bao-bootstrap.sh openbao-0:/tmp/bao-bootstrap.sh
 kubectl -n openbao exec -it openbao-0 -- \
-  env BAO_ADDR=https://127.0.0.1:8200 sh /tmp/bao-bootstrap.sh
+  env BAO_ADDR=https://127.0.0.1:8200 BAO_CACERT=/openbao/tls/ca.crt sh /tmp/bao-bootstrap.sh
 ```
 
 The script enables audit-to-stdout, kubernetes auth (in-cluster config), KV v2
@@ -96,7 +97,8 @@ Naming convention: `platform/<namespace>/<name>`. The OIDC client secret for
 ```sh
 kubectl -n openbao delete pod openbao-1
 kubectl -n openbao wait --for=condition=Ready pod/openbao-1 --timeout=300s
-kubectl -n openbao exec openbao-1 -- bao status   # Sealed false, no operator action
+kubectl -n openbao exec openbao-1 -- \
+  env BAO_ADDR=https://127.0.0.1:8200 BAO_CACERT=/openbao/tls/ca.crt bao status   # Sealed false
 ```
 
 The seal key never appears in a Kubernetes Secret: check with

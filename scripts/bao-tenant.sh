@@ -4,7 +4,7 @@
 # Usage:
 #   kubectl -n openbao cp scripts/bao-tenant.sh openbao-0:/tmp/bao-tenant.sh
 #   kubectl -n openbao exec -it openbao-0 -- \
-#     env BAO_ADDR=https://127.0.0.1:8200 sh /tmp/bao-tenant.sh <tenant>
+#     env BAO_ADDR=https://127.0.0.1:8200 BAO_CACERT=/openbao/tls/ca.crt sh /tmp/bao-tenant.sh <tenant>
 #
 # (or run it from a workstation with the bao CLI against a port-forward).
 # BAO_TOKEN, BAO_OIDC_CLIENT_ID and BAO_OIDC_CLIENT_SECRET may be supplied as
@@ -160,11 +160,21 @@ else
 fi
 
 # Secret via stdin, not argv: `ps` inside the pod must never show it.
+# `bao write <path> -` reads a JSON object; refuse values that would need
+# escaping (the image has no jq).
+case "${BAO_OIDC_CLIENT_ID}${BAO_OIDC_CLIENT_SECRET}" in
+  *'"'* | *[\\]*)
+    echo "error: client id/secret contains a quote or backslash; set it by hand" >&2
+    exit 1
+    ;;
+esac
 bao write auth/oidc/config - >/dev/null <<CONFIG
-oidc_discovery_url=https://au.2143.me
-oidc_client_id=${BAO_OIDC_CLIENT_ID}
-oidc_client_secret=${BAO_OIDC_CLIENT_SECRET}
-default_role=tenant
+{
+  "oidc_discovery_url": "https://au.2143.me",
+  "oidc_client_id": "${BAO_OIDC_CLIENT_ID}",
+  "oidc_client_secret": "${BAO_OIDC_CLIENT_SECRET}",
+  "default_role": "tenant"
+}
 CONFIG
 unset BAO_OIDC_CLIENT_SECRET
 say "auth oidc/config: written"
@@ -182,16 +192,23 @@ say "policy tenant-admin: written"
 # namespace-prefixed API path and the root UI path are both allowed so login
 # works whichever OpenBao presents. Marked UNVERIFIED in docs/openbao.md until
 # a tenant login is exercised (A10).
-bao write auth/oidc/role/tenant \
-  role_type=oidc \
-  user_claim=email \
-  groups_claim=groups \
-  oidc_scopes="openid,profile,email" \
-  bound_audiences="$BAO_OIDC_CLIENT_ID" \
-  bound_claims="{\"groups\":\"tenant-${TENANT}\"}" \
-  allowed_redirect_uris="https://bao.cloud.2143.me/v1/${BAO_NS}/auth/oidc/oidc/callback,https://bao.cloud.2143.me/ui/vault/auth/oidc/oidc/callback,http://localhost:8250/oidc/callback" \
-  policies=tenant-admin \
-  ttl=1h >/dev/null
+bao write auth/oidc/role/tenant - >/dev/null <<ROLE
+{
+  "role_type": "oidc",
+  "user_claim": "email",
+  "groups_claim": "groups",
+  "oidc_scopes": ["openid", "profile", "email", "groups"],
+  "bound_audiences": ["${BAO_OIDC_CLIENT_ID}"],
+  "bound_claims": {"groups": ["tenant-${TENANT}"]},
+  "allowed_redirect_uris": [
+    "https://bao.cloud.2143.me/v1/${BAO_NS}/auth/oidc/oidc/callback",
+    "https://bao.cloud.2143.me/ui/vault/auth/oidc/oidc/callback",
+    "http://localhost:8250/oidc/callback"
+  ],
+  "token_policies": ["tenant-admin"],
+  "token_ttl": "1h"
+}
+ROLE
 say "auth oidc/role/tenant: written (group tenant-${TENANT} -> tenant-admin)"
 
 cat <<EOF
@@ -202,7 +219,7 @@ Tenant ${TENANT} is configured. Remaining owner steps:
        https://bao.cloud.2143.me/v1/${BAO_NS}/auth/oidc/oidc/callback
        https://bao.cloud.2143.me/ui/vault/auth/oidc/oidc/callback
   2. Seed tenant secrets at kv/<name> inside namespace ${BAO_NS}:
-       BAO_NAMESPACE=${BAO_NS} bao kv put kv/<name> <key>=<value>
+       BAO_NAMESPACE=${BAO_NS} bao kv put kv/<name> <key>=-   (value on stdin)
   3. The tenant chart renders the SecretStore in each t-${TENANT}-* namespace
      with provider.namespace=${BAO_NS}, path=kv, role=eso.
 EOF
