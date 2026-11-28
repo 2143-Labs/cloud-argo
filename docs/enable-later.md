@@ -137,12 +137,10 @@ token, which lives in OpenBao at `platform/cert-manager/desec` (property
   Kubernetes-auth role `cert-manager` bound to ServiceAccount `eso` in
   namespace `cert-manager`, which may read `platform/data/cert-manager/*` only.
 - `platform/cert-manager/desec` seeded with `token`: a deSEC API token allowed
-  to edit `cloud.2143.me` (owner step). Seed it without argv so it never lands
-  in shell history:
-
-  ```bash
-  bao kv put platform/cert-manager/desec token=-
-  ```
+  to edit `cloud.2143.me` (owner step). Seed it with
+  `scripts/bao-seed-platform.sh desec` (header shows how to run it in the
+  pod): it reads with echo off and stores without the trailing newline that
+  `bao kv put token=-` would keep.
 
 - cert-manager Synced/Healthy. The webhook chart creates its own APIService,
   a selfsigned Issuer and two Certificates in namespace `cert-manager`.

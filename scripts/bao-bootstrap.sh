@@ -226,8 +226,8 @@ say "auth oidc/role/default: written (group platform-admins -> platform-admin)"
 # --- What the owner still has to seed -------------------------------------
 cat <<'SEEDS'
 
-Bootstrap complete. Seed these values with `bao kv put` (names and keys only;
-values never belong in git):
+Bootstrap complete. Still to seed (names and keys only; values never belong
+in git):
 
   platform/cert-manager/desec      token
   platform/argocd/oidc             clientSecret
@@ -235,10 +235,9 @@ values never belong in git):
   platform/openbao/b2-snapshots    AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY
   platform/cnpg-system/b2          AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY
 
-Example: `key=-` reads the value from stdin, so it never lands in shell
-history or argv. Paste, press Enter, then Ctrl-D:
-  bao kv put platform/headscale/oidc clientSecret=-
-For two keys, run `bao kv put` with the first, then `bao kv patch` with the second.
+Seed them with scripts/bao-seed-platform.sh (prompts with echo off, stores
+without a trailing newline). Do not use `bao kv put key=-` by hand: it keeps
+the newline Enter adds, which breaks tokens.
 
 The root token and client secrets are NOT stored here. Revoke the root token
 when done: bao token revoke -self
