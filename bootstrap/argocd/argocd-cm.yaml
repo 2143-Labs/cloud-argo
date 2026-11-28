@@ -1,5 +1,6 @@
-# argocd-cm. Owned by the Application argocd-config; the vendored
-# bootstrap/argocd/install.yaml deliberately does not contain this object.
+# argocd-cm. Part of the bootstrap kustomization (applied once by hand, then
+# reconciled by the `argocd` Application); the vendored install.yaml
+# deliberately does not contain this object.
 #
 # SSO (oidc.config, admin.enabled: "false") is staged in
 # platform/argocd-sso/argocd-cm-oidc.yaml and is merged in when the pending app

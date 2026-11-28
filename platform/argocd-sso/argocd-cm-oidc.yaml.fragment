@@ -1,6 +1,6 @@
 # NOT APPLIED. The `.fragment` extension keeps the argocd-sso Application (a
-# plain-directory app) from applying it: argocd-cm is owned by argocd-config
-# (platform/argocd), and two Applications must never manage one object.
+# plain-directory app) from applying it: argocd-cm is owned by the argocd
+# Application (bootstrap/argocd), and two Applications must never manage one object.
 #
 # At enable time, merge the two entries below into the `data:` block of
 # platform/argocd/argocd-cm.yaml and replace the clientID placeholder with the

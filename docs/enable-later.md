@@ -95,7 +95,7 @@ client secret and the RBAC policy (`policy.default: ""`,
 
 4. Merge the `argocd-cm` fragment. Copy the two entries from
    `platform/argocd-sso/argocd-cm-oidc.yaml.fragment` into the `data:` block of
-   `platform/argocd/argocd-cm.yaml`, with two edits:
+   `bootstrap/argocd/argocd-cm.yaml`, with two edits:
 
    - `clientID`: replace `REPLACE_WITH_CLOUD_ARGOCD_CLIENT_ID` with the Pocket
      ID client ID.
@@ -103,9 +103,9 @@ client secret and the RBAC policy (`policy.default: ""`,
      `"true"`).
 
    The fragment is not a separate Application on purpose: `argocd-cm` has
-   exactly one owner, `argocd-config`.
+   exactly one owner, the `argocd` Application.
 
-   Commit and push. `argocd-config` syncs the ConfigMap; argocd-server reloads
+   Commit and push. `argocd` syncs the ConfigMap; argocd-server reloads
    settings without a restart.
 
 5. Verify end to end:
@@ -122,7 +122,7 @@ client secret and the RBAC policy (`policy.default: ""`,
    `argocd` Kubernetes RBAC grants in `argocd-rbac-cm` are unaffected.
 
 **Rollback:** revert step 4 (restore `admin.enabled: "true"`, drop the
-`oidc.config` block), revert step 2 (`git mv` back), sync `argocd-config`, then
+`oidc.config` block), revert step 2 (`git mv` back), let `argocd` sync, then
 delete the `argocd` Gateway and Secret `argocd-oidc` if desired. The filled CA
 ConfigMap is harmless to leave.
 

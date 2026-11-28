@@ -2,14 +2,11 @@
 # the one-time `kubectl apply -k` used), so version bumps and cmd-params
 # changes deploy through git like everything else.
 #
-# Split into two Applications on purpose:
-#   - `argocd` (this file): the vendored upstream install.yaml, AppProjects and
-#     the root Application.
-#   - `argocd-config` (apps/argocd-config.yaml): argocd-cm and argocd-rbac-cm.
-# A single Application with two sources would force one syncPolicy on both, and
-# the config ConfigMaps need prune+selfHeal while the control plane must never
-# be pruned. Keeping them apart also means a broken argocd-cm sync cannot take
-# the controller down with it.
+# That includes argocd-cm and argocd-rbac-cm: the controllers exit when
+# argocd-cm is missing, so it must come from the bootstrap apply, not from an
+# Application that needs a running Argo CD to sync. Edits to those files deploy
+# on push (automated sync); prune and selfHeal stay off for the whole control
+# plane, so a bad render can never delete argocd-server or the controller.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:

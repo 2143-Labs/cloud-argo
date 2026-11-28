@@ -24,7 +24,7 @@ This creates, from `bootstrap/argocd`:
 
 | Object | Why |
 |---|---|
-| Argo CD v3.5.2 | vendored upstream `install.yaml`, with `argocd-cm` and `argocd-rbac-cm` removed (owned by `argocd-config`) |
+| Argo CD v3.5.2 | vendored upstream `install.yaml`, with upstream `argocd-cm`/`argocd-rbac-cm` replaced by this repo's `argocd-cm.yaml`/`argocd-rbac-cm.yaml` (the controllers exit without argocd-cm) |
 | `argocd-cmd-params-cm` patch | `application.namespaces: "t-*-argo"`, `server.insecure: "true"` |
 | AppProjects `platform`, `default` | `platform` is the only usable project; `default` is locked down |
 | Application `root` | syncs `apps/`, which is every other Application |
@@ -60,7 +60,6 @@ Applications sync in wave order:
 | -4 | `openbao` |
 | -3 | `external-secrets` |
 | -2 | `cnpg` |
-| 0 | `argocd-config` |
 | 1 | `headscale` |
 | 5 | `whoami`, `tenants` |
 
@@ -119,7 +118,7 @@ applied yet; the controller itself already has the permissions.
 
 - Argo CD wedged: re-run the bootstrap command. It is idempotent; `argocd` (the
   Application) has prune/selfHeal off, so nothing is deleted by the apply.
-- `argocd-cm`/`argocd-rbac-cm` lost: `argocd-config` recreates them from
-  `platform/argocd/`.
+- `argocd-cm`/`argocd-rbac-cm` lost: the controllers crash-loop; re-run the
+  bootstrap command (they are in `bootstrap/argocd/`).
 - Everything else: `kubectl -n argocd get application <name> -o yaml` and read
   the conditions; the repo is the desired state.

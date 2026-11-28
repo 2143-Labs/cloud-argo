@@ -2,10 +2,9 @@
 # Vendored: 2026-11-28   upstream sha256 9a87f2b3e14c278f12501eb0ef5c3955b27cf05370ca425381c6a908cf85a5c5
 #
 # ConfigMap/argocd-cm and ConfigMap/argocd-rbac-cm are intentionally REMOVED from this file:
-# they are owned by the Application argocd-config (apps/argocd-config.yaml -> platform/argocd),
-# which live-manages argocd-cm and argocd-rbac-cm. Two Applications must never manage the same
-# object, so this file must never re-add those two documents. The `argocd`/`argocd-config` split
-# is explained in apps/argocd.yaml.
+# this repo's versions live beside it (argocd-cm.yaml, argocd-rbac-cm.yaml) and are part of the
+# same kustomization, so they exist from the first apply (the controllers exit without argocd-cm).
+# Never re-add the upstream defaults here.
 #
 # ConfigMap/argocd-cmd-params-cm is patched by kustomization.yaml (application.namespaces for
 # tenant Applications in t-*-argo, server.insecure because TLS terminates at Traefik).
