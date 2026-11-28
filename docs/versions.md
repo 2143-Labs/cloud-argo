@@ -21,3 +21,4 @@ same Applications that serve traffic.
 | OpenBao snapshot agent | 0.4.4 | https://github.com/openbao/openbao-snapshot-agent/releases/tag/v0.4.4 |
 | headscale | 0.29.7 | https://github.com/juanfont/headscale/releases/tag/v0.29.7 |
 | traefik-crds | chart 1.18.0 (traefik.io CRDs only) | https://traefik.github.io/charts |
+| deSEC DNS-01 webhook | chart 0.0.1 / image `ghcr.io/2143-labs/cert-manager-webhook-desec:ff6b88c38a8ac7c1b7ed547ef29f44df75d72425` (chart and image pinned to the same commit) | https://github.com/2143-Labs/cert-manager-webhook-desec/commit/ff6b88c38a8ac7c1b7ed547ef29f44df75d72425 |

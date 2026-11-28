@@ -100,7 +100,7 @@ data:
       issuer: https://au.2143.me
       # Pocket ID client `cloud-headscale`. The value is public; the secret comes
       # from Secret headscale-oidc (ExternalSecret platform/headscale/oidc).
-      client_id: REPLACE_WITH_CLOUD_HEADSCALE_CLIENT_ID
+      client_id: 9e53309a-0389-494d-a8e1-f0cbc1e6801e
       scope:
         - openid
         - profile

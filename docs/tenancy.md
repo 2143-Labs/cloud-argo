@@ -133,10 +133,11 @@ group with admin inside that namespace only. It is idempotent.
 The SecretStores validate OpenBao's internal certificate against the cluster's
 CA. ESO in a namespaced store can only read a CA from its own namespace and the
 cluster has no trust-manager, so the tenant chart renders an `openbao-ca`
-ConfigMap in every workload namespace with a placeholder body (a public
-certificate, committed on purpose - see `platform/external-secrets/README.md`).
-Replace it once OpenBao has issued its CA, by setting `openbao.caBundle` in
-`tenants/<name>.yaml` to the PEM from
+ConfigMap in every workload namespace (a public certificate, committed on
+purpose - see `platform/external-secrets/README.md`). The PEM comes from
+`openbao.caBundle` in `charts/tenant/values.yaml`, which already holds the real
+OpenBao CA, so a tenant file inherits it and needs no CA setting of its own. If
+the CA is ever replaced, update that one value:
 
 ```
 kubectl -n openbao get secret openbao-ca -o jsonpath='{.data.ca\.crt}' | base64 -d

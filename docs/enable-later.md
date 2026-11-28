@@ -22,8 +22,8 @@ Held back until the unseal key exists on every node: the pods mount
 
 **Files:** `apps-pending/argocd-sso.yaml` (Application), `platform/argocd-sso/`
 (Gateway `argocd` for `argo.cloud.2143.me`, HTTPRoute, ServiceAccount `eso`,
-SecretStore, the `openbao-ca` ConfigMap placeholder, ExternalSecret, and the
-`argocd-cm` fragment).
+SecretStore, the `openbao-ca` ConfigMap, ExternalSecret, and the `argocd-cm`
+fragment).
 
 **Why deferred:** enabling the route makes the Argo UI public. That is only
 acceptable with Pocket ID login working, which needs the OpenBao-backed OIDC
@@ -37,30 +37,25 @@ client secret and the RBAC policy (`policy.default: ""`,
   H2 of the platform plan). The KV layout is `platform/<namespace>/<name>`; the
   ExternalSecret reads `platform/data/argocd/oidc` through the OpenBao role
   `argocd`.
-- Pocket ID client `cloud-argocd`: confidential, redirect URI
-  `https://argo.cloud.2143.me/auth/callback`. Keep its client ID.
+- Pocket ID client `cloud-argocd`
+  (`b3a1409e-f402-4de7-8f9a-2afd73b5c491`): confidential, redirect URI
+  `https://argo.cloud.2143.me/auth/callback`.
 - `argo.cloud.2143.me` resolves (the `*.cloud.2143.me` A records cover it).
+
+**Already done (2026-11-28), no placeholder left:**
+
+- `platform/argocd-sso/openbao-ca.yaml` holds the real OpenBao CA
+  (`CN=openbao-ca`, valid to 2036-11-25), copied from the Secret `openbao-ca`
+  in namespace `openbao`. The convention and rotation order are in
+  `platform/external-secrets/README.md` ("How the CA reaches a namespace");
+  the store fails closed if the PEM ever stops matching.
+- `platform/argocd-sso/argocd-cm-oidc.yaml.fragment` carries the `clientID`
+  above. The client *secret* never appears in git: it comes from OpenBao
+  through Secret `argocd-oidc`.
 
 **Steps**
 
-1. Fill the committed CA ConfigMap for the `argocd` namespace. ESO's
-   `caProvider` is namespace-local, and cert-manager keeps the CA in the
-   **Secret** `openbao-ca` in namespace `openbao` (keys `tls.crt`, `tls.key`,
-   `ca.crt`). The public certificate is committed in
-   `platform/argocd-sso/openbao-ca.yaml` as a placeholder; extract it and paste
-   it in:
-
-   ```bash
-   kubectl -n openbao get secret openbao-ca -o jsonpath='{.data.ca\.crt}' | base64 -d
-   ```
-
-   Replace `REPLACE_WITH_OPENBAO_CA_CRT` in
-   `platform/argocd-sso/openbao-ca.yaml` with that PEM, commit and push. The
-   general convention and rotation procedure are in
-   `platform/external-secrets/README.md` ("How the CA reaches a namespace").
-   The store fails closed until the real certificate is there.
-
-2. Move the Application into the synced tree:
+1. Move the Application into the synced tree:
 
    ```bash
    git mv apps-pending/argocd-sso.yaml apps/argocd-sso.yaml
@@ -69,7 +64,7 @@ client secret and the RBAC policy (`policy.default: ""`,
    Commit and push. The `root` Application now owns `argocd-sso`; because its
    sync policy is manual, nothing is applied yet.
 
-3. Sync it by hand:
+2. Sync it by hand:
 
    ```bash
    argocd app sync argocd-sso
@@ -93,14 +88,11 @@ client secret and the RBAC policy (`policy.default: ""`,
    `platform/argocd-sso/gateway.yaml` + the HTTPRoute's `namespace: traefik`
    parentRef rather than keeping two owners.
 
-4. Merge the `argocd-cm` fragment. Copy the two entries from
+3. Merge the `argocd-cm` fragment. Copy the two entries from
    `platform/argocd-sso/argocd-cm-oidc.yaml.fragment` into the `data:` block of
-   `bootstrap/argocd/argocd-cm.yaml`, with two edits:
-
-   - `clientID`: replace `REPLACE_WITH_CLOUD_ARGOCD_CLIENT_ID` with the Pocket
-     ID client ID.
-   - Keep `admin.enabled: "false"` from the fragment (it replaces the existing
-     `"true"`).
+   `bootstrap/argocd/argocd-cm.yaml` as they are. The only edit is the one the
+   fragment cannot make itself: `admin.enabled: "false"` replaces the existing
+   `"true"`.
 
    The fragment is not a separate Application on purpose: `argocd-cm` has
    exactly one owner, the `argocd` Application.
@@ -108,7 +100,7 @@ client secret and the RBAC policy (`policy.default: ""`,
    Commit and push. `argocd` syncs the ConfigMap; argocd-server reloads
    settings without a restart.
 
-5. Verify end to end:
+4. Verify end to end:
 
    ```bash
    curl -sS -o /dev/null -w '%{http_code} %{ssl_verify_result}\n' https://argo.cloud.2143.me
@@ -117,14 +109,146 @@ client secret and the RBAC policy (`policy.default: ""`,
    Log in with Pocket ID. A member of `platform-admins` must land as
    `role:admin`; a user in no mapped group must see nothing.
 
-6. Local admin is now off. Break-glass remains the `platform-admin` kubeconfig
+5. Local admin is now off. Break-glass remains the `platform-admin` kubeconfig
    (port-forward + `argocd` CLI against a locally forwarded server) - the
    `argocd` Kubernetes RBAC grants in `argocd-rbac-cm` are unaffected.
 
-**Rollback:** revert step 4 (restore `admin.enabled: "true"`, drop the
-`oidc.config` block), revert step 2 (`git mv` back), let `argocd` sync, then
+**Rollback:** revert step 3 (restore `admin.enabled: "true"`, drop the
+`oidc.config` block), revert step 1 (`git mv` back), let `argocd` sync, then
 delete the `argocd` Gateway and Secret `argocd-oidc` if desired. The filled CA
 ConfigMap is harmless to leave.
+
+## deSEC DNS-01 webhook and the DNS-01 ClusterIssuers
+
+**Files:** `apps-pending/desec-webhook.yaml` (Application, two sources),
+`platform/desec-webhook-secrets/` (ServiceAccount `eso`, ConfigMap
+`openbao-ca`, SecretStore `openbao`, ExternalSecret `desec-io-dns`),
+`apps-pending/cluster-issuers-dns01.yaml` (Application),
+`platform/cluster-issuers-dns01/issuer.yaml` (both ClusterIssuers).
+
+**Why deferred:** the webhook cannot solve anything without the deSEC API
+token, which lives in OpenBao at `platform/cert-manager/desec` (property
+`token`). Until that entry exists the ExternalSecret does not produce Secret
+`desec-io-dns`, and every DNS-01 challenge fails.
+
+**Prerequisites**
+
+- OpenBao unsealed and `scripts/bao-bootstrap.sh` run. It creates the
+  Kubernetes-auth role `cert-manager` bound to ServiceAccount `eso` in
+  namespace `cert-manager`, which may read `platform/data/cert-manager/*` only.
+- `platform/cert-manager/desec` seeded with `token`: a deSEC API token allowed
+  to edit `cloud.2143.me` (owner step). Seed it without argv so it never lands
+  in shell history:
+
+  ```bash
+  bao kv put platform/cert-manager/desec token=-
+  ```
+
+- cert-manager Synced/Healthy. The webhook chart creates its own APIService,
+  a selfsigned Issuer and two Certificates in namespace `cert-manager`.
+- The OpenBao CA is already committed for this namespace
+  (`platform/desec-webhook-secrets/openbao-ca.yaml`), so the SecretStore has
+  its trust root from the first sync.
+
+**Order matters.** The webhook is wave 1 and the ClusterIssuers are wave 2. An
+issuer whose webhook group has no APIService yet reports a solver/webhook
+error and re-queues forever, so enable them in the order below.
+
+**Steps**
+
+1. Check the token is readable through the mount before enabling:
+
+   ```bash
+   bao kv get platform/cert-manager/desec -field=token | wc -c   # non-zero
+   ```
+
+2. Enable the webhook:
+
+   ```bash
+   git mv apps-pending/desec-webhook.yaml apps/desec-webhook.yaml
+   ```
+
+   Commit, push, then `argocd app sync desec-webhook` (manual policy).
+   Expected: Deployment `desec-webhook` Ready on a cloud node
+   (`nodeSelector 2143.me/site: cloud`), APIService `v1alpha1.acme.2143.me`
+   `Available=True`, Secret `desec-io-dns` with key `token`, SecretStore
+   `openbao` `Ready=True`.
+
+   ```bash
+   kubectl -n cert-manager get deploy desec-webhook -o wide
+   kubectl get apiservice v1alpha1.acme.2143.me \
+     -o jsonpath='{.status.conditions[?(@.type=="Available")].status}{"\n"}'
+   kubectl -n cert-manager get secretstore openbao
+   kubectl -n cert-manager get externalsecret desec-io-dns
+   kubectl -n cert-manager get secret desec-io-dns -o jsonpath='{.data.token}' | wc -c
+   ```
+
+   The image is pinned to the chart commit
+   (`ghcr.io/2143-labs/cert-manager-webhook-desec:ff6b88c...`), never `latest`,
+   so a `ImagePullBackOff` means that digest was not published, not that a tag
+   moved.
+
+3. Enable the issuers:
+
+   ```bash
+   git mv apps-pending/cluster-issuers-dns01.yaml apps/cluster-issuers-dns01.yaml
+   ```
+
+   Commit, push, `argocd app sync cluster-issuers-dns01`. Both
+   `letsencrypt-dns01` and `letsencrypt-staging-dns01` must report
+   `Ready=True`:
+
+   ```bash
+   kubectl get clusterissuer letsencrypt-dns01 letsencrypt-staging-dns01
+   ```
+
+4. Verify with a staging wildcard Certificate. `*.cloud.2143.me` is the exact
+   name a tenant requests with `wildcardTLS: true`; staging keeps a failed
+   attempt out of the production rate limit. It is created in `traefik` under a
+   name no tenant uses, and removed again in this step:
+
+   ```bash
+   kubectl -n traefik apply -f - <<'EOF'
+   apiVersion: cert-manager.io/v1
+   kind: Certificate
+   metadata:
+     name: dns01-smoke
+     namespace: traefik
+   spec:
+     secretName: dns01-smoke-tls
+     dnsNames: ["*.cloud.2143.me"]
+     issuerRef:
+       name: letsencrypt-staging-dns01
+       kind: ClusterIssuer
+   EOF
+   kubectl -n traefik wait --for=condition=Ready certificate/dns01-smoke --timeout=300s
+   ```
+
+   Ready proves the webhook created the `_acme-challenge` TXT record and the
+   CA saw it. If it does not become Ready, read the Challenge and the webhook
+   log - a 401 from deSEC means a bad or under-scoped token, a 404 means the
+   zone in the selector differs from the zone deSEC serves:
+
+   ```bash
+   kubectl -n traefik get challenges
+   kubectl -n cert-manager logs deploy/desec-webhook --tail=80
+   ```
+
+   Then remove the probe:
+
+   ```bash
+   kubectl -n traefik delete certificate dns01-smoke
+   kubectl -n traefik delete secret dns01-smoke-tls
+   ```
+
+5. A tenant may now switch to DNS-01 (next section). Nothing else uses these
+   issuers: `letsencrypt-http01` stays the default for concrete hostnames.
+
+**Rollback:** `git mv` both files back, push, and `argocd app delete
+cluster-issuers-dns01` then `argocd app delete desec-webhook` (or let prune
+remove them after the move). The webhook's APIService, its selfsigned CA
+Certificates and Secret `desec-io-dns` go with it; the token in OpenBao is
+untouched.
 
 ## Tenant wildcard certificate (`wildcardTLS`) and its DNS
 
@@ -132,12 +256,16 @@ ConfigMap is harmless to leave.
 
 **Why deferred:** `*.<tenant>.cloud.2143.me` cannot be issued with HTTP-01, so
 it needs the `letsencrypt-dns01` ClusterIssuer, which is itself deferred until
-the deSEC token is seeded in OpenBao. The tenant chart therefore defaults
-`wildcardTLS: false` and serves only the reviewed `hostnames` list.
+the deSEC token and webhook are enabled (previous section). The tenant chart
+therefore defaults `wildcardTLS: false` and serves only the reviewed
+`hostnames` list.
 
 **Prerequisites**
 
-- `letsencrypt-dns01` exists and is Ready (wave 2, after H2).
+- `letsencrypt-dns01` exists and is Ready (wave 2, previous section).
+- The OpenBao CA in `charts/tenant/values.yaml` (`openbao.caBundle`) is already
+  the real certificate, so a tenant file needs nothing for the SecretStores to
+  trust OpenBao.
 - A DNS record for `*.<tenant>.cloud.2143.me` pointing at `2.25.220.79` and
   `31.132.60.154`. The platform's `*.cloud.2143.me` record matches exactly one
   label, so it does not cover this name.
@@ -176,9 +304,11 @@ an identity group access and allocates quota. The chart, the ApplicationSet and
 
 **Steps**
 
-1. Copy the example from `tenants/README.md` to `tenants/canary.yaml`. Fill
-   `openbao.caBundle` with the real CA (see `docs/tenancy.md`, "OpenBao
-   namespace"), or leave the placeholder to prove the store fails closed first.
+1. Copy the example from `tenants/README.md` to `tenants/canary.yaml`. Do not
+   set `openbao.caBundle`: the chart's `values.yaml` already holds the real
+   OpenBao CA and Helm merges it into every tenant file (see `docs/tenancy.md`,
+   "OpenBao namespace"). Change that one shared value only when the CA itself is
+   replaced.
 
 2. Merge. `tenant-canary` appears in Argo, wave 5; the namespaces
    `t-canary-web` and `t-canary-argo`, the quota, policies, RBAC, AppProject,
@@ -310,35 +440,23 @@ already applied. Snapshots already uploaded are harmless; prune manually.
 ExternalSecret, CA ConfigMap, Gateway `headscale`, HTTPRoute).
 
 **Why deferred:** headscale cannot start without the Pocket ID client secret,
-its OIDC client does not exist yet, the CA ConfigMap is a placeholder, and the
-`kube.cloud.2143.me` records are only known after the nodes join (A9).
+and the `kube.cloud.2143.me` records are only known after the nodes join (A9).
+The two values it does need from git are filled already: the public client ID
+in `platform/headscale/configmap.yaml` and the OpenBao CA in
+`platform/headscale/openbao-ca.yaml`.
 
 **Prerequisites**
 
-- Pocket ID client `cloud-headscale` (confidential), redirect URI
-  `https://net.cloud.2143.me/oidc/callback`.
+- Pocket ID client `cloud-headscale`
+  (`9e53309a-0389-494d-a8e1-f0cbc1e6801e`, already in the ConfigMap):
+  confidential, redirect URI `https://net.cloud.2143.me/oidc/callback`.
 - `platform/headscale/oidc` seeded with `clientSecret`.
-- OpenBao CA available (see below).
+- OpenBao CA already committed for this namespace (valid to 2036-11-25;
+  rotation steps in `platform/external-secrets/README.md`).
 
 **Steps**
 
-1. Fill the two placeholders:
-
-   - `platform/headscale/configmap.yaml`: replace
-     `REPLACE_WITH_CLOUD_HEADSCALE_CLIENT_ID` with the Pocket ID client ID and
-     bump `2143.me/config-revision` in `platform/headscale/deployment.yaml` so
-     the pod rolls.
-   - `platform/headscale/openbao-ca.yaml`: replace the placeholder body with
-     the public CA certificate:
-
-     ```bash
-     kubectl -n openbao get secret openbao-ca -o jsonpath='{.data.ca\.crt}' | base64 -d
-     ```
-
-     Commit the PEM (public data). Rotation steps are in
-     `platform/external-secrets/README.md`.
-
-2. Move and sync:
+1. Move and sync:
 
    ```bash
    git mv apps-pending/headscale.yaml apps/headscale.yaml
@@ -346,7 +464,7 @@ its OIDC client does not exist yet, the CA ConfigMap is a placeholder, and the
 
    Commit, push, `argocd app sync headscale`.
 
-3. Verify:
+2. Verify:
 
    ```bash
    curl -sS https://net.cloud.2143.me/health
@@ -359,13 +477,13 @@ its OIDC client does not exist yet, the CA ConfigMap is a placeholder, and the
    `appProtocol: kubernetes.io/h2c`, which is what makes Traefik speak HTTP/2
    to the backend for tailscale clients.
 
-4. Join the first admin device (optional at this stage): `tailscale up
+3. Join the first admin device (optional at this stage): `tailscale up
    --login-server https://net.cloud.2143.me`, complete Pocket ID, confirm the
    node appears in `headscale nodes list`. The cloud nodes join in A9, which
    also fills `extra_records` (both `kube.cloud.2143.me` A values) and adds
    `tag:kube-api` to them.
 
-5. Tenant admission: add the tenant's Pocket ID group to
+4. Tenant admission: add the tenant's Pocket ID group to
    `oidc.allowed_groups` and its email to `group:tenant-<tenant>` in
    `policy.hujson`, then bump the config revision. The ACL already limits that
    group to `tag:kube-api:6443`.
@@ -373,3 +491,26 @@ its OIDC client does not exist yet, the CA ConfigMap is a placeholder, and the
 **Rollback:** `git mv` the file back, push, delete the `headscale` Gateway and
 the namespace if desired. The PVC keeps sqlite; node registrations are lost only
 if the PVC is deleted.
+
+## Kubernetes API server OIDC (`cloud-kube`)
+
+**Files:** none in this repo. The kube-apiserver flags live in the platform
+k3s module in dotfiles; this section records the Pocket ID client so phase 3
+(A9) has it to hand.
+
+**Why deferred:** the API server cannot be restarted into OIDC mode until the
+cluster is up, its serving certificates are issued, and the headscale route
+that publishes `kube.cloud.2143.me` exists. A wrong `--oidc-*` flag set makes
+every kubectl client fall back to client certificates, which is only noticed by
+the humans who stopped using them.
+
+**Pocket ID client**
+
+|Client|ID|Notes|
+|---|---|---|
+|`cloud-kube`|`098b557c-c4f5-4c7d-89af-cf97ef653114`|Confidential client for the kube-apiserver's OIDC authenticator. The client *secret* is a secret: it belongs in OpenBao, not here.|
+
+The client ID is public and is safe in git; only the secret is not. A9's job is
+to set `--oidc-issuer-url=https://au.2143.me`, this client ID,
+`--oidc-username-claim`, `--oidc-groups-claim`, and the kubectl side
+(`kubelogin`/`oidc` auth provider) on every client it hands out.

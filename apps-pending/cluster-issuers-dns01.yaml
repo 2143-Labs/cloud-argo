@@ -1,0 +1,34 @@
+# DNS-01 ClusterIssuers through the deSEC webhook (wave 2: after the webhook is
+# Ready and Secret desec-io-dns exists).
+#
+# The ACME account keys are separate from the HTTP-01 issuers': an ACME account
+# is tied to one directory and one key, and sharing would couple two issuance
+# paths.
+#
+# Only names under cloud.2143.me are routed to the webhook. That is
+# deliberate: the solver selector decides which challenges cert-manager sends
+# to deSEC, and a wider zone set would silently move unrelated issuances here.
+#
+# Enable steps: docs/enable-later.md.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cluster-issuers-dns01
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  project: platform
+  source:
+    repoURL: https://github.com/2143-Labs/cloud-argo.git
+    targetRevision: main
+    path: platform/cluster-issuers-dns01
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: cert-manager
+  syncPolicy:
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
