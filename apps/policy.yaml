@@ -20,8 +20,6 @@ spec:
     repoURL: https://github.com/2143-Labs/cloud-argo.git
     targetRevision: main
     path: platform/policy
-    directory:
-      recurse: false
   destination:
     server: https://kubernetes.default.svc
     # Nothing runs here; it is only the landing namespace for an Application
