@@ -21,7 +21,6 @@ spec:
     targetRevision: main
     path: examples/canary
     directory:
-      recurse: false
       exclude: application.yaml
   destination:
     server: https://kubernetes.default.svc
