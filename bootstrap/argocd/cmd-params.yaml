@@ -16,3 +16,8 @@ data:
   # after changing it, restart both
   #   kubectl -n argocd rollout restart deploy/argocd-server statefulset/argocd-application-controller
   application.namespaces: "t-*-argo"
+  # Server-side diff: Argo asks the API server for a dry-run apply and diffs
+  # that, so fields the API server defaults (HTTPRoute rules[].matches,
+  # backendRefs group/kind/weight, Application defaults) stop showing as
+  # OutOfSync. Read at controller startup, like the key above.
+  controller.diff.server.side: "true"
