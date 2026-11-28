@@ -1,0 +1,49 @@
+# The home node (plat-home) is tainted 2143.me/home=true:NoSchedule and sits on
+# the home LAN next to the storage and the router. Only platform workloads that
+# have been reasoned about may go there, and the opt-in is a namespace label
+# the platform owns - never a tenant's, because a tenant cannot update a
+# Namespace object at all (edit grants namespaced verbs, not cluster ones).
+#
+# This is the pod-level check, so it covers controllers: the toleration has to
+# survive into the Pod object, whatever created it.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: home-opt-in
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  matchConditions:
+    # Break-glass. The k3s admin certificate is in system:masters and is the
+    # documented way to recover a cluster whose policy is wrong; it bypasses
+    # this policy and the tenant policies below by design.
+    - name: not-break-glass
+      expression: "!('system:masters' in request.userInfo.groups)"
+  validations:
+    # A toleration with an empty key and operator Exists tolerates every
+    # taint, the home one included, so it counts as opting in.
+    - expression: >-
+        !has(object.spec.tolerations) ||
+        !object.spec.tolerations.exists(t,
+          (has(t.key) && t.key == '2143.me/home') ||
+          ((!has(t.key) || t.key == '') && has(t.operator) && t.operator == 'Exists')) ||
+        (has(namespaceObject.metadata.labels) &&
+        '2143.me/home-allowed' in namespaceObject.metadata.labels &&
+        namespaceObject.metadata.labels['2143.me/home-allowed'] == 'true')
+      message: >-
+        pods that tolerate 2143.me/home may only run in namespaces labelled
+        2143.me/home-allowed=true (the home node is reserved for reviewed
+        platform workloads)
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: home-opt-in
+spec:
+  policyName: home-opt-in
+  validationActions: [Deny]

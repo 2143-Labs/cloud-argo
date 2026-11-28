@@ -1,0 +1,31 @@
+# PENDING, not synced by root: the Argo CD SSO route and the OIDC plumbing it
+# needs. Enabling it makes the Argo UI reachable at argo.cloud.2143.me, which
+# must not happen before Pocket ID auth is proven - otherwise the UI is public
+# with only the local admin password.
+#
+# Manual sync policy on purpose: even after this file moves to apps/, nothing
+# rolls out until someone clicks Sync.
+#
+# Enable steps: docs/enable-later.md.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: argocd-sso
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  project: platform
+  source:
+    repoURL: https://github.com/2143-Labs/cloud-argo.git
+    targetRevision: main
+    path: platform/argocd-sso
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true

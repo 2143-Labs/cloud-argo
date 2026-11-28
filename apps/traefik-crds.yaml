@@ -1,0 +1,39 @@
+# Traefik's own CRDs (traefik.io), separate from the Traefik chart so CRD
+# upgrades are explicit and Gateway API CRDs keep a single owner
+# (apps/gateway-api-crds.yaml). Needed for the TraefikService +
+# ServersTransport that re-encrypt the OpenBao route with its private CA
+# (platform/openbao-route): Traefik's BackendTLSPolicy support cannot read a
+# CA from a Secret, which is what cert-manager produces.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: traefik-crds
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "-9"
+spec:
+  project: platform
+  source:
+    repoURL: https://traefik.github.io/charts
+    chart: traefik-crds
+    targetRevision: 1.18.0
+    helm:
+      releaseName: traefik-crds
+      valuesObject:
+        traefik: true
+        gatewayAPI: false
+        gatewayAPIExperimental: false
+        hub: false
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: traefik
+  syncPolicy:
+    automated:
+      # CRDs are never pruned: deleting one deletes every object of its kind.
+      prune: false
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true

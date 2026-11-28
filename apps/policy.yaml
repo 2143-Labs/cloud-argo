@@ -1,0 +1,36 @@
+# Cluster-wide admission policy and the gVisor RuntimeClass. Wave -6 puts it
+# before cert-manager's issuers and long before the first tenant (wave 5), so
+# no tenant pod can be admitted without the runtime policy in place.
+#
+# These objects are cluster-scoped and must exist exactly once; the Application
+# lands them from project `platform`, and platform/policy/ is a plain directory
+# (no Helm, no kustomize) so what git says is what the cluster gets.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: policy
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "-6"
+spec:
+  project: platform
+  source:
+    repoURL: https://github.com/2143-Labs/cloud-argo.git
+    targetRevision: main
+    path: platform/policy
+    directory:
+      recurse: false
+  destination:
+    server: https://kubernetes.default.svc
+    # Nothing runs here; it is only the landing namespace for an Application
+    # whose objects are all cluster-scoped.
+    namespace: platform-policy
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true

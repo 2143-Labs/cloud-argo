@@ -1,0 +1,58 @@
+# cert-manager v1.21.3 (chart + app version), cloud nodes only.
+#
+# crds.enabled: the CRDs ship with the release and are never pruned by a
+# Helm uninstall (keep: true) - deleting them would delete every Certificate
+# and ClusterIssuer with them.
+crds:
+  enabled: true
+  keep: true
+
+# --enable-gateway-api: Gateway API shim (Certificate per Gateway listener via
+# the cert-manager.io/cluster-issuer annotation) and the gatewayHTTPRoute
+# HTTP-01 solver used by platform/cluster-issuers.
+# The recursive nameservers skip local resolvers so DNS-01 checks are not
+# answered from a cache; harmless for HTTP-01 and required once dns01 lands.
+extraArgs:
+  - --enable-gateway-api=true
+  - --dns01-recursive-nameservers=1.1.1.1:53,8.8.8.8:53
+  - --dns01-recursive-nameservers-only
+
+# Applied to every cert-manager component. plat-home carries the
+# 2143.me/home=true:NoSchedule taint, so pinning to the `cloud` site label
+# keeps certificates independent of the home node.
+global:
+  nodeSelector:
+    kubernetes.io/os: linux
+    2143.me/site: cloud
+
+resources:
+  requests:
+    cpu: 20m
+    memory: 64Mi
+  limits:
+    memory: 256Mi
+
+webhook:
+  replicaCount: 1
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 128Mi
+
+cainjector:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+
+startupapicheck:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 128Mi

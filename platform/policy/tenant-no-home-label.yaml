@@ -1,0 +1,41 @@
+# A tenant namespace must never carry the home-node opt-in.
+#
+# Nothing today lets a tenant edit a Namespace (edit grants namespaced verbs,
+# not cluster-scoped ones), and the tenant chart never sets the label. This is
+# the tripwire for the remaining path: a platform change, a copy-pasted label,
+# or a future ClusterRole that widens tenant rights. The home node holds the
+# home LAN's storage and the router; one mistaken label would put untrusted
+# code there.
+#
+# The check is on the resulting object, so UPDATE that adds the label fails as
+# well. Removing 2143.me/tenant and adding 2143.me/home-allowed in the same
+# update would pass - accepted, because that request requires Namespace write
+# and anyone with it can delete this policy anyway.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tenant-no-home-label
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["namespaces"]
+  validations:
+    - expression: >-
+        !has(object.metadata.labels) ||
+        !('2143.me/tenant' in object.metadata.labels) ||
+        !('2143.me/home-allowed' in object.metadata.labels)
+      message: >-
+        a namespace labelled 2143.me/tenant may not be labelled
+        2143.me/home-allowed=true; tenant workloads never run on the home node
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tenant-no-home-label
+spec:
+  policyName: tenant-no-home-label
+  validationActions: [Deny]

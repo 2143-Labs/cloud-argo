@@ -1,0 +1,32 @@
+# The canary tenant's own Argo CD Application. This is what a friend writes:
+# namespace t-canary-argo, project canary, destination one of their namespaces.
+#
+# The file sits in the directory the Application deploys from, so the
+# Application excludes it (`directory.exclude`) - otherwise Argo would try to
+# apply an Application object into t-canary-web, which the project does not
+# allow and which is not what the file is for.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: canary-echo
+  namespace: t-canary-argo
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  labels:
+    2143.me/tenant: canary
+spec:
+  project: canary
+  source:
+    repoURL: https://github.com/2143-Labs/cloud-argo.git
+    targetRevision: main
+    path: examples/canary
+    directory:
+      recurse: false
+      exclude: application.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: t-canary-web
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

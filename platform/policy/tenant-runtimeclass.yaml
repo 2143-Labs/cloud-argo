@@ -1,0 +1,42 @@
+# Default every tenant pod to gVisor.
+#
+# MutatingAdmissionPolicy runs before the validating policies, so a tenant pod
+# that does not name a runtime class gets `gvisor` here and then satisfies
+# tenant-runtimeclass-required.yaml. Only namespaces labelled 2143.me/tenant
+# are touched, which the tenant chart sets and a tenant cannot change.
+#
+# The match condition keeps the mutation away from pods that already chose a
+# class: the validating policy is what refuses a tenant's own choice, so the
+# error names the real problem instead of silently overwriting it.
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: tenant-runtimeclass
+spec:
+  failurePolicy: Fail
+  reinvocationPolicy: Never
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+    namespaceSelector:
+      matchExpressions:
+        - key: 2143.me/tenant
+          operator: Exists
+  matchConditions:
+    - name: runtimeclass-unset
+      expression: "!has(object.spec.runtimeClassName) || object.spec.runtimeClassName == ''"
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          Object{ spec: Object.spec{ runtimeClassName: "gvisor" } }
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: tenant-runtimeclass
+spec:
+  policyName: tenant-runtimeclass

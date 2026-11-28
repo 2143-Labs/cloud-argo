@@ -1,0 +1,35 @@
+# The root Application. It is the only Application created by the one-time
+# bootstrap apply besides Argo CD itself; everything under apps/ is its
+# children, so a `git push` to main is enough to roll out the whole platform.
+#
+# prune + selfHeal are ON here (unlike the self-managing `argocd` Application):
+# deleting a file under apps/ must remove that Application, and reverting an
+# edit must be undone on the cluster. The blast radius is Applications, not the
+# control plane.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: root
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "-30"
+spec:
+  project: platform
+  source:
+    repoURL: https://github.com/2143-Labs/cloud-argo.git
+    targetRevision: main
+    path: apps
+    directory:
+      recurse: false
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true

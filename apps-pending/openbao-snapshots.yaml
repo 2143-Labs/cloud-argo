@@ -1,0 +1,29 @@
+# PENDING, not synced by root: hourly OpenBao raft snapshots to Backblaze B2.
+#
+# Needs the B2 application key in OpenBao at platform/openbao/b2-snapshots and
+# the kubernetes-auth role `openbao-snapshot` (scripts/bao-bootstrap.sh). Until
+# both exist the CronJob would fail every hour, so it ships disabled.
+#
+# It lives beside the OpenBao namespace, not inside the OpenBao release: the
+# agent is a plain CronJob and must not inherit the chart's lifecycle.
+#
+# Enable steps: docs/enable-later.md.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: openbao-snapshots
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  project: platform
+  source:
+    repoURL: https://github.com/2143-Labs/cloud-argo.git
+    targetRevision: main
+    path: platform/openbao-snapshots
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: openbao
+  syncPolicy:
+    syncOptions:
+      - ServerSideApply=true

@@ -1,0 +1,66 @@
+# Public UI/API route to the OpenBao active pod, re-encrypted with the platform
+# CA.
+#
+# Why a TraefikService + ServersTransport instead of the Gateway API's
+# BackendTLSPolicy: Traefik v3.8 (chart 43.0.0) supports exactly two kinds in
+# `caCertificateRefs` - a ConfigMap with a `ca.crt` key, or a ClusterTrustBundle
+# (pkg/provider/kubernetes/gateway, resolveCACertificateRefs). Secret references
+# are not implemented yet (traefik/traefik#12480). cert-manager only ever
+# produces Secrets, and making a ConfigMap out of one needs a copy Job or
+# trust-manager, both excluded here. ServersTransport is Traefik's own supported
+# way to trust a Secret, so the route uses it.
+#
+# Consequence: the backend trust root is the `openbao-ca` Secret that
+# cert-manager maintains in this namespace. No ConfigMap has to be published
+# anywhere for the route - that requirement only applies to ESO stores in other
+# namespaces (platform/external-secrets/README.md).
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: openbao
+  namespace: openbao
+spec:
+  parentRefs:
+    - name: openbao
+      namespace: traefik
+      sectionName: bao-https
+  hostnames:
+    - bao.cloud.2143.me
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - group: traefik.io
+          kind: TraefikService
+          name: openbao-active-tls
+---
+# Weighted single backend so the route can carry a scheme + ServersTransport.
+# Gateway API backendRefs have no field for either.
+apiVersion: traefik.io/v1alpha1
+kind: TraefikService
+metadata:
+  name: openbao-active-tls
+  namespace: openbao
+spec:
+  weighted:
+    services:
+      - name: openbao-active
+        port: 8200
+        # Never infer HTTPS from the port number; Traefik 3.8 does not.
+        scheme: https
+        serversTransport: openbao-active-tls
+---
+# Validate the OpenBao server certificate against the internal CA. `ca.crt` in
+# the cert-manager-managed `openbao-ca` Secret is the CA certificate itself, so
+# one reference is enough.
+apiVersion: traefik.io/v1alpha1
+kind: ServersTransport
+metadata:
+  name: openbao-active-tls
+  namespace: openbao
+spec:
+  serverName: openbao-active.openbao.svc
+  rootCAs:
+    - secret: openbao-ca

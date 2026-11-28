@@ -1,0 +1,49 @@
+# External Secrets Operator 2.15.0, cloud nodes only.
+#
+# CRDs ship with the release (installCRDs). Argo CD installs the chart's crds/
+# directory itself and never prunes it, so a removed Application does not take
+# the CRDs (and every ExternalSecret) with it.
+installCRDs: true
+
+replicaCount: 1
+leaderElect: true
+
+# Defence in depth for "no ClusterSecretStore": the CRD stays installed (the
+# chart's CRDs are release-managed, not pruned), but the operator refuses to
+# reconcile any ClusterSecretStore even if one is created with cluster rights.
+processClusterStore: false
+
+# No home toleration: the operator never runs on plat-home. The taint already
+# says so; the nodeSelector makes it obvious and keeps the controllers on the
+# same kind of node.
+global:
+  nodeSelector:
+    kubernetes.io/os: linux
+    2143.me/site: cloud
+
+resources:
+  requests:
+    cpu: 20m
+    memory: 64Mi
+  limits:
+    memory: 256Mi
+
+webhook:
+  create: true
+  replicaCount: 1
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 128Mi
+
+certController:
+  create: true
+  replicaCount: 1
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 128Mi

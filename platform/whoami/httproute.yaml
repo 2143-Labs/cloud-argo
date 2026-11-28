@@ -1,0 +1,20 @@
+# Routes whoami.cloud.2143.me through the platform Gateway's `whoami` listener.
+# The listener holds the certificate (Secret whoami-cloud-2143-me-tls in
+# namespace traefik, issued by letsencrypt-http01), so this route carries no TLS
+# config of its own.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: whoami
+  namespace: whoami
+spec:
+  parentRefs:
+    - name: platform
+      namespace: traefik
+      sectionName: whoami
+  hostnames:
+    - whoami.cloud.2143.me
+  rules:
+    - backendRefs:
+        - name: whoami
+          port: 80

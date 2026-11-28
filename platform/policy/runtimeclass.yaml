@@ -1,0 +1,13 @@
+# gVisor as a RuntimeClass. The handler must exist in containerd on every node
+# (nixos/platform/gvisor.nix adds io.containerd.runsc.v1 as `runsc`); a pod
+# asking for it on a node without the handler stays Pending with a
+# "RuntimeHandler ... not supported" event rather than running unconfined.
+#
+# Tenant pods get this class from the MutatingAdmissionPolicy in
+# tenant-runtimeclass.yaml; the class itself is only a name, so it is safe to
+# create ahead of the runtime being installed everywhere.
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: gvisor
+handler: runsc

@@ -1,0 +1,17 @@
+# sqlite lives on local-path: the cluster has no other storage class. The pod is
+# pinned to the node that first binds this PVC; on node loss the tailnet control
+# plane is down until the node returns (nothing else depends on it).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: headscale-data
+  namespace: headscale
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 1Gi

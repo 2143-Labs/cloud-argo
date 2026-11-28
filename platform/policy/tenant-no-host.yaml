@@ -1,0 +1,84 @@
+# Node access from tenant namespaces.
+#
+# PSA `restricted` already refuses hostNetwork, hostPID, hostIPC, hostPath
+# volumes and hostPort on pods, and the tenants' namespaces enforce restricted.
+# This policy exists because PSA has three gaps that matter for shared nodes:
+#   * it is a namespace label, so anything that can edit the namespace can
+#     drop it - and the tenant cannot, but the platform can by mistake;
+#   * it says nothing about Services, and a NodePort punches through to every
+#     node address, including the home node's LAN;
+#   * enforcement is per-namespace, this is per-object with failurePolicy Fail.
+#
+# Pods and Services are two policies, not one: CEL in an admission policy is
+# compiled against each matched resource's schema, so a single expression that
+# reads `spec.hostNetwork` would fail to compile for Service and take the whole
+# policy down.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tenant-no-host
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+    namespaceSelector:
+      matchExpressions:
+        - key: 2143.me/tenant
+          operator: Exists
+  validations:
+    - expression: >-
+        (!has(object.spec.hostNetwork) || object.spec.hostNetwork == false) &&
+        (!has(object.spec.hostPID) || object.spec.hostPID == false) &&
+        (!has(object.spec.hostIPC) || object.spec.hostIPC == false) &&
+        (!has(object.spec.volumes) || !object.spec.volumes.exists(v, has(v.hostPath)))
+      message: >-
+        tenant pods may not use hostNetwork, hostPID, hostIPC or hostPath
+        volumes; use a PersistentVolumeClaim for storage
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tenant-no-host
+spec:
+  policyName: tenant-no-host
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tenant-no-host-services
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["services"]
+    namespaceSelector:
+      matchExpressions:
+        - key: 2143.me/tenant
+          operator: Exists
+  validations:
+    # NodePort bypasses the edge and exposes the node; LoadBalancer asks the
+    # cluster for an external address no tenant may own; ExternalName is a DNS
+    # alias a tenant can use to point the cluster at an arbitrary name.
+    - expression: >-
+        !has(object.spec.type) ||
+        !(object.spec.type in
+        ['NodePort', 'LoadBalancer', 'ExternalName'])
+      message: >-
+        tenant Services must be ClusterIP; publish through the tenant Gateway
+        (HTTPRoute) instead of NodePort, LoadBalancer or ExternalName
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tenant-no-host-services
+spec:
+  policyName: tenant-no-host-services
+  validationActions: [Deny]

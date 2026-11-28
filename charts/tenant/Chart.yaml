@@ -1,0 +1,9 @@
+apiVersion: v2
+name: tenant
+description: >-
+  One friend's slice of the platform cluster: namespaces, quota, default-deny
+  network policy, RBAC, an Argo CD AppProject, per-namespace External Secrets
+  stores and an edge Gateway.
+type: application
+version: 0.1.0
+kubeVersion: ">=1.31.0-0"

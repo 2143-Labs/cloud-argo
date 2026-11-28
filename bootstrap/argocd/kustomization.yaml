@@ -1,0 +1,22 @@
+# The one-time bootstrap: `kubectl --context platform-admin apply --server-side -k bootstrap/argocd`
+# (see docs/bootstrap.md). After that, Argo CD reconciles this directory through
+# the Application apps/argocd.yaml, so kubectl is never used on the cluster again.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# Every namespaced document in install.yaml already sets metadata.namespace:
+# argocd; this makes it explicit for the hand-written files too.
+namespace: argocd
+resources:
+  - install.yaml
+  - namespace.yaml
+  - projects.yaml
+  - root.yaml
+patches:
+  # Add apps-in-any-namespace and server.insecure to the vendored
+  # argocd-cmd-params-cm instead of duplicating the object.
+  - path: cmd-params.yaml
+    target:
+      group: ""
+      version: v1
+      kind: ConfigMap
+      name: argocd-cmd-params-cm

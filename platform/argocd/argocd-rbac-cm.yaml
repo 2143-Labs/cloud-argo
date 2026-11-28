@@ -1,0 +1,21 @@
+# argocd-rbac-cm: default-deny, one group grant. Pocket ID is the only identity
+# source, and `platform-admins` is the only group with access.
+#
+# The local `admin` user is not a group: Argo CD grants it role:admin implicitly
+# while admin.enabled is true, so break-glass keeps working regardless of this
+# policy.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-rbac-cm
+  namespace: argocd
+  labels:
+    app.kubernetes.io/name: argocd-rbac-cm
+    app.kubernetes.io/part-of: argocd
+data:
+  # No access by default: a user who is not in a mapped group sees nothing.
+  policy.default: ""
+  # Groups arrive in the OIDC `groups` claim; match on groups, not emails.
+  scopes: "[groups]"
+  policy.csv: |
+    g, platform-admins, role:admin

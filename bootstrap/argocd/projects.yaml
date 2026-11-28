@@ -1,0 +1,43 @@
+# AppProjects for the platform cluster. Both are created by the one-time
+# bootstrap apply and reconciled afterwards by the Application `argocd`.
+#
+# `platform` is the only project platform Applications may use. `default` is
+# locked down: Argo CD's built-in default project would otherwise allow any
+# Application to deploy anything from anywhere.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: platform
+  namespace: argocd
+spec:
+  description: Platform components of the 2143 cloud cluster (cloud-argo repo)
+  sourceRepos:
+    - https://github.com/2143-Labs/cloud-argo.git
+    # Gateway API CRDs are applied from the upstream tag, not vendored.
+    - https://github.com/kubernetes-sigs/gateway-api.git
+    - https://charts.jetstack.io
+    - https://traefik.github.io/charts
+    - https://openbao.github.io/openbao-helm
+    - https://charts.external-secrets.io
+    - https://cloudnative-pg.github.io/charts
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: "*"
+  # Platform components need cluster-scoped objects (CRDs, GatewayClass,
+  # ClusterIssuers, ClusterRoles, RuntimeClass, admission policies).
+  clusterResourceWhitelist:
+    - group: "*"
+      kind: "*"
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: default
+  namespace: argocd
+spec:
+  description: Locked down. Nothing may use it; real projects are `platform` and one per tenant, named after the tenant.
+  # Empty lists deny everything: an Application that names this project cannot
+  # source from any repo and cannot deploy to any destination.
+  sourceRepos: []
+  destinations: []
+  clusterResourceWhitelist: []

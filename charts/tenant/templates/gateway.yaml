@@ -1,0 +1,99 @@
+{{- include "tenant.validate" . -}}
+{{- /*
+The tenant's edge Gateway, in the shared traefik namespace so a tenant cannot
+edit its own ingress path.
+
+One HTTPS listener per reviewed hostname, each with its own cert-manager-issued
+Secret (HTTP-01). cert-manager's gateway-shim turns each listener with a
+hostname and a missing certificateRef into a Certificate; that needs the
+Gateway-level cluster-issuer annotation below. A wildcard listener needs DNS-01,
+which is why it is gated: with wildcardTLS on, the annotation switches to the
+DNS-01 issuer for every listener on this Gateway.
+
+allowedRoutes is a namespace selector on 2143.me/tenant=<tenant>: only the
+tenant's own namespaces may attach a route to this Gateway, and a route's
+hostname must still match a listener hostname.
+*/}}
+{{- $issuer := ternary .Values.edge.dns01Issuer .Values.edge.http01Issuer .Values.wildcardTLS -}}
+{{- $gw := include "tenant.gatewayName" . -}}
+{{- $wildcardHost := printf "*.%s.%s" .Values.tenant .Values.domain -}}
+{{- /* A Gateway needs at least one listener, so it only exists once the tenant
+   has a hostname or the wildcard. A tenant without ingress is valid. */}}
+{{- if or .Values.hostnames .Values.wildcardTLS }}
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: {{ $gw | quote }}
+  namespace: {{ .Values.edge.namespace | quote }}
+  labels:
+    {{- include "tenant.labels" . | nindent 4 }}
+  annotations:
+    cert-manager.io/cluster-issuer: {{ $issuer | quote }}
+spec:
+  gatewayClassName: {{ .Values.edge.gatewayClass | quote }}
+  listeners:
+    {{- range $h := .Values.hostnames }}
+    {{- $slug := include "tenant.hostSlug" $h }}
+    {{- if gt (len $slug) 45 }}
+    {{- fail (printf "tenant: hostname %q is too long for a listener name; shorten it" $h) }}
+    {{- end }}
+    - name: {{ printf "host-%s" $slug | quote }}
+      hostname: {{ $h | quote }}
+      port: {{ $.Values.edge.httpsPort }}
+      protocol: HTTPS
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: {{ printf "%s-tls" $slug | quote }}
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              2143.me/tenant: {{ $.Values.tenant | quote }}
+    {{- end }}
+    {{- if .Values.wildcardTLS }}
+    - name: wildcard
+      hostname: {{ $wildcardHost | quote }}
+      port: {{ .Values.edge.httpsPort }}
+      protocol: HTTPS
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: {{ printf "t-%s-wildcard-tls" .Values.tenant | quote }}
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              2143.me/tenant: {{ .Values.tenant | quote }}
+    {{- end }}
+---
+{{- if .Values.wildcardTLS }}
+{{- /*
+Explicit wildcard Certificate: HTTP-01 cannot validate a wildcard, and
+cert-manager only creates one Certificate per missing listener Secret, so the
+wildcard is declared here against the DNS-01 issuer. Pending until
+letsencrypt-dns01 exists (docs/enable-later.md).
+*/}}
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ printf "t-%s-wildcard" .Values.tenant | quote }}
+  namespace: {{ .Values.edge.namespace | quote }}
+  labels:
+    {{- include "tenant.labels" . | nindent 4 }}
+spec:
+  secretName: {{ printf "t-%s-wildcard-tls" .Values.tenant | quote }}
+  dnsNames:
+    - {{ $wildcardHost | quote }}
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: {{ .Values.edge.dns01Issuer | quote }}
+{{- end }}
+{{- end }}

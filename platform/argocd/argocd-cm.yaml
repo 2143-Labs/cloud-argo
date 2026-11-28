@@ -1,0 +1,90 @@
+# argocd-cm. Owned by the Application argocd-config; the vendored
+# bootstrap/argocd/install.yaml deliberately does not contain this object.
+#
+# SSO (oidc.config, admin.enabled: "false") is staged in
+# platform/argocd-sso/argocd-cm-oidc.yaml and is merged in when the pending app
+# is enabled - see docs/enable-later.md.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-cm
+  namespace: argocd
+  labels:
+    app.kubernetes.io/name: argocd-cm
+    app.kubernetes.io/part-of: argocd
+data:
+  # Public URL. Reached only through the SSO-gated route in apps-pending/.
+  url: https://argo.cloud.2143.me
+  # Local admin stays on until the OIDC login is proven; it is the break-glass
+  # account. The pending SSO app flips this to "false".
+  admin.enabled: "true"
+
+  # CRDs are large; server-side apply avoids the last-applied annotation and
+  # the 262144-byte client-side limit.
+  resource.customizations: |
+    apiextensions.k8s.io/CustomResourceDefinition:
+      syncOptions:
+        - ServerSideApply=true
+
+  # Exclusions keep the controller from watching objects it can never act on.
+  # Lease and the authz/authn review kinds are pure API-server bookkeeping;
+  # CertificateRequest is cert-manager's per-issuance intermediate.
+  resource.exclusions: |
+    - apiGroups:
+        - coordination.k8s.io
+      kinds:
+        - Lease
+    - apiGroups:
+        - authentication.k8s.io
+        - authorization.k8s.io
+      kinds:
+        - SelfSubjectReview
+        - TokenReview
+        - LocalSubjectAccessReview
+        - SelfSubjectAccessReview
+        - SelfSubjectRulesReview
+        - SubjectAccessReview
+    - apiGroups:
+        - certificates.k8s.io
+      kinds:
+        - CertificateSigningRequest
+    - apiGroups:
+        - cert-manager.io
+      kinds:
+        - CertificateRequest
+
+  # Ignore fields that change constantly but carry no desired state. Without
+  # these the controller re-reconciles on unrelated status churn.
+  resource.customizations.ignoreResourceUpdates.all: |
+    jsonPointers:
+      - /status
+  resource.customizations.ignoreResourceUpdates.ConfigMap: |
+    jqPathExpressions:
+      - '.metadata.annotations."control-plane.alpha.kubernetes.io/leader"'
+  resource.customizations.ignoreResourceUpdates.Endpoints: |
+    jsonPointers:
+      - /metadata
+      - /subsets
+  # EndpointSlice must stay tracked (selectorless Service backends), so it is
+  # not excluded above; ignore only the fields that churn.
+  resource.customizations.ignoreResourceUpdates.discovery.k8s.io_EndpointSlice: |
+    jsonPointers:
+      - /metadata
+      - /endpoints
+      - /ports
+  resource.customizations.ignoreResourceUpdates.apps_ReplicaSet: |
+    jqPathExpressions:
+      - '.metadata.annotations."deployment.kubernetes.io/desired-replicas"'
+      - '.metadata.annotations."deployment.kubernetes.io/max-replicas"'
+  resource.customizations.ignoreResourceUpdates.argoproj.io_Application: |
+    jqPathExpressions:
+      - '.metadata.annotations."notified.notifications.argoproj.io"'
+      - '.metadata.annotations."argocd.argoproj.io/refresh"'
+      - '.metadata.annotations."argocd.argoproj.io/hydrate"'
+      - '.operation'
+  resource.customizations.ignoreResourceUpdates.autoscaling_HorizontalPodAutoscaler: |
+    jqPathExpressions:
+      - '.metadata.annotations."autoscaling.alpha.kubernetes.io/behavior"'
+      - '.metadata.annotations."autoscaling.alpha.kubernetes.io/conditions"'
+      - '.metadata.annotations."autoscaling.alpha.kubernetes.io/metrics"'
+      - '.metadata.annotations."autoscaling.alpha.kubernetes.io/current-metrics"'

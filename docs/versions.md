@@ -1,0 +1,23 @@
+# Versions
+
+Pinned versions of everything this repo deploys. Each area appends its own rows;
+the source column is the chart repo or release URL that was checked when the pin
+was made. Bump deliberately: Gateway API CRDs and cert-manager are synced by the
+same Applications that serve traffic.
+
+| Component | Chart / app version | Source |
+|---|---|---|
+| Argo CD | app v3.5.2 (vendored `install.yaml`) | https://github.com/argoproj/argo-cd/releases/tag/v3.5.2 |
+| Gateway API CRDs | v1.7.0, standard channel | https://github.com/kubernetes-sigs/gateway-api/tree/v1.7.0/config/crd/standard |
+| cert-manager | chart v1.21.3 / app v1.21.3 | https://charts.jetstack.io |
+| Traefik | chart 43.0.0 / app v3.8.0 | https://traefik.github.io/charts |
+| whoami | v1.12.0 | https://github.com/traefik/whoami/releases/tag/v1.12.0 |
+| `charts/tenant` (local Helm chart) | chart 0.1.0, `kubeVersion >=1.31.0-0` | this repository, `charts/tenant/Chart.yaml` |
+| Admission policy API (`ValidatingAdmissionPolicy`, `MutatingAdmissionPolicy` `v1`), `RuntimeClass` `node.k8s.io/v1` | k3s v1.36.6+k3s1 (server) | https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/ |
+| OpenBao | chart 0.30.8 / image `quay.io/openbao/openbao:2.6.2` | https://github.com/openbao/openbao-helm |
+| External Secrets Operator | chart 2.15.0 / app v2.15.0 | https://github.com/external-secrets/external-secrets/releases/tag/v2.15.0 |
+| CloudNativePG operator | chart 0.29.2 / app 1.30.2 | https://github.com/cloudnative-pg/cloudnative-pg |
+| Barman Cloud plugin (CNPG-I) | chart 0.9.0 / app v0.16.0 | https://github.com/cloudnative-pg/plugin-barman-cloud |
+| OpenBao snapshot agent | 0.4.4 | https://github.com/openbao/openbao-snapshot-agent/releases/tag/v0.4.4 |
+| headscale | 0.29.7 | https://github.com/juanfont/headscale/releases/tag/v0.29.7 |
+| traefik-crds | chart 1.18.0 (traefik.io CRDs only) | https://traefik.github.io/charts |

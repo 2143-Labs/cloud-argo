@@ -1,0 +1,109 @@
+# Traefik: the in-cluster edge on plat-bos and plat-nyc.
+#
+# The host nginx (NixOS `services.nginx` stream) owns the public NIC and
+# forwards :80 -> 127.0.0.1:9080 and :443 -> 127.0.0.1:9443 with PROXY protocol
+# v2. Traefik therefore runs with hostNetwork but binds ONLY loopback: nothing
+# here is reachable from another host, and there is no Service at all.
+#
+# Chart 43.0.0 / Traefik v3.8.0 (newest stable at 2026-11-28).
+deployment:
+  kind: DaemonSet
+  # hostNetwork pods do not inherit cluster DNS unless told to.
+  dnsPolicy: ClusterFirstWithHostNet
+
+# One edge node at a time: with hostNetwork a surge pod would fight for the
+# same loopback ports on the same node.
+updateStrategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxUnavailable: 1
+    maxSurge: 0
+
+hostNetwork: true
+nodeSelector:
+  2143.me/edge: "true"
+
+# No Service and no load balancer: nginx forwards to loopback on the same host.
+service:
+  enabled: false
+
+ports:
+  # Internal entrypoint for the dashboard API, health probes and metrics.
+  # Dashboard is off; probes and metrics are loopback-only like everything else.
+  traefik:
+    port: 8080
+    hostIP: 127.0.0.1
+    expose:
+      default: false
+  web:
+    port: 9080
+    hostIP: 127.0.0.1
+    expose:
+      default: false
+    # nginx speaks PROXY v2; only its loopback source is trusted.
+    proxyProtocol:
+      trustedIPs:
+        - 127.0.0.1/32
+    forwardedHeaders:
+      trustedIPs:
+        - 127.0.0.1/32
+  websecure:
+    port: 9443
+    hostIP: 127.0.0.1
+    expose:
+      default: false
+    proxyProtocol:
+      trustedIPs:
+        - 127.0.0.1/32
+    forwardedHeaders:
+      trustedIPs:
+        - 127.0.0.1/32
+  metrics:
+    port: 9100
+    hostIP: 127.0.0.1
+    expose:
+      default: false
+
+providers:
+  # Gateway API only: routes come from Gateway/HTTPRoute objects, not
+  # IngressRoute or Ingress. The chart's own CRDs are skipped in apps/traefik.yaml.
+  # Only for the OpenBao route's TraefikService/ServersTransport (re-encrypt
+  # with the private CA). Watched in ns openbao only, so no tenant can author
+  # an IngressRoute or Middleware that Traefik would act on.
+  kubernetesCRD:
+    enabled: true
+    namespaces:
+      - openbao
+    allowCrossNamespace: false
+    allowExternalNameServices: false
+  kubernetesIngress:
+    enabled: false
+  kubernetesGateway:
+    enabled: true
+    # Standard channel is enough: the Gateway API v1.7.0 standard CRDs include
+    # TCPRoute, and nothing here needs experimental resources.
+    experimentalChannel: false
+
+# The platform Gateway lives in platform/gateway (owned by its own Application),
+# so the chart must not create its default Gateway. It still creates the
+# GatewayClass the Gateway names.
+gateway:
+  enabled: false
+gatewayClass:
+  enabled: true
+  name: traefik
+
+# The Kubernetes Ingress provider is off, so the chart's IngressClass would only
+# be a decoy.
+ingressClass:
+  enabled: false
+
+api:
+  dashboard: false
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    memory: 512Mi

@@ -1,0 +1,81 @@
+# Canary tenant workload: a stateless echo server used to prove the tenant
+# slice end to end (gVisor injected by the cluster policy, PSA restricted
+# satisfied, reachable through the tenant Gateway).
+#
+# Deliberately does NOT set runtimeClassName: the tenant-runtimeclass
+# MutatingAdmissionPolicy adds gvisor, and a manifest that sets it by hand would
+# hide a policy regression.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: echo
+  namespace: t-canary-web
+  labels:
+    app: echo
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: echo
+  template:
+    metadata:
+      labels:
+        app: echo
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: echo
+          # whoami is built from scratch without a USER line, so the pod
+          # security context above supplies the uid.
+          image: traefik/whoami:v1.12.0
+          args:
+            - --port=8080
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: echo
+  namespace: t-canary-web
+  labels:
+    app: echo
+spec:
+  # ClusterIP only: the tenant policy refuses NodePort and LoadBalancer, and
+  # the edge Gateway routes to the endpoints directly.
+  type: ClusterIP
+  selector:
+    app: echo
+  ports:
+    - name: http
+      port: 80
+      targetPort: http

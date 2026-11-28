@@ -1,0 +1,36 @@
+# PENDING, not synced by root: the public OpenBao UI/API on bao.cloud.2143.me.
+#
+# OpenBao must not be reachable before OIDC auth works and the local root token
+# is revoked, otherwise only the root token protects it. Manual sync policy on
+# purpose, like every apps-pending Application.
+#
+# Enable steps: docs/enable-later.md (and docs/openbao.md for the CA).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: openbao-route
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  project: platform
+  source:
+    repoURL: https://github.com/2143-Labs/cloud-argo.git
+    targetRevision: main
+    path: platform/openbao-route
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: openbao
+  # Gateway API defaulting: parentRefs gain group/kind and backendRefs gain
+  # weight, none of which the manifests declare. Everything else stays
+  # authoritative.
+  ignoreDifferences:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      jqPathExpressions:
+        - .spec.parentRefs[].group
+        - .spec.parentRefs[].kind
+        - .spec.rules[].backendRefs[].weight
+  syncPolicy:
+    syncOptions:
+      - ServerSideApply=true

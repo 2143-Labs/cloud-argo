@@ -1,0 +1,40 @@
+# Traefik as the in-cluster edge: one DaemonSet pod on each node labelled
+# 2143.me/edge=true, hostNetwork, bound to 127.0.0.1 only. The host nginx on
+# :80/:443 forwards PROXY v2 to 127.0.0.1:9080/9443 (see platform/traefik/
+# values.yaml), so Traefik needs no Service and no load balancer.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: traefik
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "-7"
+spec:
+  project: platform
+  sources:
+    - repoURL: https://traefik.github.io/charts
+      chart: traefik
+      targetRevision: 43.0.0
+      helm:
+        releaseName: traefik
+        # The chart's own CRDs (IngressRoute, TLSOption, ...) are not used:
+        # this Traefik runs the Kubernetes Gateway provider only, and the
+        # Gateway API CRDs come from the gateway-api-crds Application.
+        skipCrds: true
+        valueFiles:
+          - $values/platform/traefik/values.yaml
+    - repoURL: https://github.com/2143-Labs/cloud-argo.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: traefik
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true

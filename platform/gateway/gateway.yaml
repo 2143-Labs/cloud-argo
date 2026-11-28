@@ -1,0 +1,47 @@
+# The platform Gateway. One HTTP listener for ACME HTTP-01 and the catch-all
+# redirect, plus one HTTPS listener per public hostname. New hostnames get a
+# new listener here unless a tenant Gateway owns them.
+#
+# Ports are the Traefik entrypoint ports (its in-pod listeners), not the public
+# 80/443: nginx terminates the public socket and forwards with PROXY v2.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: platform
+  namespace: traefik
+  annotations:
+    # cert-manager's Gateway shim turns each listener certificateRefs secret
+    # into a Certificate. HTTPS-01 issuance needs the `http` listener below.
+    cert-manager.io/cluster-issuer: letsencrypt-http01
+spec:
+  gatewayClassName: traefik
+  listeners:
+    # ACME HTTP-01 challenges and the redirect. All namespaces: cert-manager
+    # creates the solver HTTPRoute in the Certificate's namespace (traefik for
+    # Gateway certificates, the tenant/route namespace otherwise).
+    - name: http
+      protocol: HTTP
+      port: 9080
+      allowedRoutes:
+        namespaces:
+          from: All
+
+    - name: whoami
+      protocol: HTTPS
+      port: 9443
+      hostname: whoami.cloud.2143.me
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: whoami-cloud-2143-me-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values:
+                  - whoami

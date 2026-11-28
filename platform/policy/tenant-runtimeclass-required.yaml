@@ -1,0 +1,38 @@
+# The other half of the gVisor pair: a tenant pod may not pick a different
+# runtime class. tenant-runtimeclass.yaml fills in the unset case; this refuses
+# `runc`, `kata` or anything else, so the mutation cannot be sidestepped by
+# writing the field explicitly.
+#
+# CREATE only: runtimeClassName is immutable after creation, and a policy on
+# UPDATE would refuse legitimate status-carrying updates for no gain.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tenant-runtimeclass-required
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+    namespaceSelector:
+      matchExpressions:
+        - key: 2143.me/tenant
+          operator: Exists
+  validations:
+    - expression: >-
+        has(object.spec.runtimeClassName) &&
+        object.spec.runtimeClassName == 'gvisor'
+      message: >-
+        tenant pods must run under runtimeClassName gvisor; do not set it
+        yourself, the platform injects it
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tenant-runtimeclass-required
+spec:
+  policyName: tenant-runtimeclass-required
+  validationActions: [Deny]

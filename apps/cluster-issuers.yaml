@@ -1,0 +1,32 @@
+# ClusterIssuers: selfsigned (OpenBao's internal CA and anything else that needs
+# a throwaway CA) and the two Let's Encrypt HTTP-01 issuers. HTTP-01 solves
+# through the platform Gateway's `http` listener, so no DNS credentials are
+# needed for the first certificates.
+#
+# dns01 (deSEC webhook) is a later, secret-dependent issuer and lives in
+# apps-pending until the token is in OpenBao.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cluster-issuers
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  project: platform
+  source:
+    repoURL: https://github.com/2143-Labs/cloud-argo.git
+    targetRevision: main
+    path: platform/cluster-issuers
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: cert-manager
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true

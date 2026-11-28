@@ -1,0 +1,18 @@
+# Strategic-merge patch for the vendored argocd-cmd-params-cm (patched, not
+# re-declared, so the upstream document stays the single source of that object).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-cmd-params-cm
+data:
+  # TLS is terminated by Traefik; argocd-server must speak plain HTTP behind it.
+  server.insecure: "true"
+  # Apps-in-any-namespace: tenant Applications live in t-<tenant>-argo, created
+  # by the tenant chart's AppProject sourceNamespaces. The tenant AppProject
+  # additionally lists each namespace in spec.sourceNamespaces; this global
+  # allowlist is the other half of the check.
+  #
+  # argocd-server and argocd-application-controller read this file at startup:
+  # after changing it, restart both
+  #   kubectl -n argocd rollout restart deploy/argocd-server statefulset/argocd-application-controller
+  application.namespaces: "t-*-argo"

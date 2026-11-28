@@ -1,0 +1,62 @@
+# One Argo CD Application per file in tenants/.
+#
+# The tenant chart renders objects into several namespaces (the tenant's own,
+# argocd for the AppProject, traefik for the Gateway), so this Application runs
+# in project `platform`, which may touch cluster-scoped objects - the chart
+# creates the Namespaces themselves. Everything the *tenant* deploys runs in
+# their own AppProject (<tenant>), which cannot.
+#
+# Deleting a tenant file does not delete its Application: applicationsSync is
+# create-update, so offboarding is explicit (docs/tenancy.md). That is
+# deliberate - a stray git operation must not destroy a friend's data.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: tenants
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  syncPolicy:
+    applicationsSync: create-update
+  generators:
+    - git:
+        repoURL: https://github.com/2143-Labs/cloud-argo.git
+        revision: main
+        # tenants/README.md documents the contract and is not a tenant.
+        files:
+          - path: "tenants/*.yaml"
+  template:
+    metadata:
+      name: 'tenant-{{ .tenant }}'
+      namespace: argocd
+      finalizers:
+        - resources-finalizer.argocd.argoproj.io
+      labels:
+        2143.me/tenant: '{{ .tenant }}'
+      annotations:
+        argocd.argoproj.io/sync-wave: "5"
+    spec:
+      project: platform
+      source:
+        repoURL: https://github.com/2143-Labs/cloud-argo.git
+        targetRevision: main
+        path: charts/tenant
+        helm:
+          releaseName: 'tenant-{{ .tenant }}'
+          # Relative to the chart path, so this is tenants/<tenant>.yaml at the
+          # repository root.
+          valueFiles:
+            - '../../tenants/{{ .tenant }}.yaml'
+      destination:
+        server: https://kubernetes.default.svc
+        # The chart creates every namespace it uses; this is the one that must
+        # exist before the first sync so the Application itself has a home.
+        namespace: 't-{{ .tenant }}-argo'
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - ServerSideApply=true
+          - CreateNamespace=true
