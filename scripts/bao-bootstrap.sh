@@ -6,7 +6,7 @@
 #
 #   kubectl -n openbao cp scripts/bao-bootstrap.sh openbao-0:/tmp/bao-bootstrap.sh
 #   kubectl -n openbao exec -it openbao-0 -- \
-#     env BAO_ADDR=https://127.0.0.1:8200 sh /tmp/bao-bootstrap.sh
+#     env BAO_ADDR=https://127.0.0.1:8200 BAO_CACERT=/openbao/tls/ca.crt sh /tmp/bao-bootstrap.sh
 #
 # or from a workstation with the bao CLI and a port-forward to the active pod.
 # All inputs can also be supplied as environment variables (BAO_TOKEN,
@@ -181,27 +181,45 @@ else
 fi
 
 # Secret via stdin, not argv: `ps` inside the pod must never show it.
+# `bao write <path> -` reads a JSON object. The image has no jq, so refuse
+# values that would need JSON escaping instead of escaping them by hand.
+case "${BAO_OIDC_CLIENT_ID}${BAO_OIDC_CLIENT_SECRET}" in
+  *'"'* | *[\\]*)
+    echo "error: client id/secret contains a quote or backslash; set it by hand" >&2
+    exit 1
+    ;;
+esac
 bao write auth/oidc/config - >/dev/null <<CONFIG
-oidc_discovery_url=https://au.2143.me
-oidc_client_id=${BAO_OIDC_CLIENT_ID}
-oidc_client_secret=${BAO_OIDC_CLIENT_SECRET}
-default_role=default
+{
+  "oidc_discovery_url": "https://au.2143.me",
+  "oidc_client_id": "${BAO_OIDC_CLIENT_ID}",
+  "oidc_client_secret": "${BAO_OIDC_CLIENT_SECRET}",
+  "default_role": "default"
+}
 CONFIG
 unset BAO_OIDC_CLIENT_SECRET
 say "auth oidc/config: written"
 
 # Role `default`: members of the Pocket ID group platform-admins become
 # platform-admin. `bound_claims` matches membership in a list-valued claim.
-bao write auth/oidc/role/default \
-  role_type=oidc \
-  user_claim=email \
-  groups_claim=groups \
-  oidc_scopes="openid,profile,email" \
-  bound_audiences="$BAO_OIDC_CLIENT_ID" \
-  bound_claims='{"groups":"platform-admins"}' \
-  allowed_redirect_uris="https://bao.cloud.2143.me/ui/vault/auth/oidc/oidc/callback,http://localhost:8250/oidc/callback" \
-  policies=platform-admin \
-  ttl=1h >/dev/null
+# JSON body: bound_claims is a map, and Pocket ID only sends `groups` when the
+# `groups` scope is requested.
+bao write auth/oidc/role/default - >/dev/null <<ROLE
+{
+  "role_type": "oidc",
+  "user_claim": "email",
+  "groups_claim": "groups",
+  "oidc_scopes": ["openid", "profile", "email", "groups"],
+  "bound_audiences": ["${BAO_OIDC_CLIENT_ID}"],
+  "bound_claims": {"groups": ["platform-admins"]},
+  "allowed_redirect_uris": [
+    "https://bao.cloud.2143.me/ui/vault/auth/oidc/oidc/callback",
+    "http://localhost:8250/oidc/callback"
+  ],
+  "token_policies": ["platform-admin"],
+  "token_ttl": "1h"
+}
+ROLE
 say "auth oidc/role/default: written (group platform-admins -> platform-admin)"
 
 # --- What the owner still has to seed -------------------------------------
@@ -216,8 +234,10 @@ values never belong in git):
   platform/openbao/b2-snapshots    AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY
   platform/cnpg-system/b2          AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY
 
-Example (replace <value>):
-  bao kv put platform/headscale/oidc clientSecret=<value>
+Example: `key=-` reads the value from stdin, so it never lands in shell
+history or argv. Paste, press Enter, then Ctrl-D:
+  bao kv put platform/headscale/oidc clientSecret=-
+For two keys, run `bao kv put` with the first, then `bao kv patch` with the second.
 
 The root token and client secrets are NOT stored here. Revoke the root token
 when done: bao token revoke -self
