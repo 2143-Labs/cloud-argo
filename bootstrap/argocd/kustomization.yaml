@@ -8,6 +8,11 @@ kind: Kustomization
 namespace: argocd
 resources:
   - install.yaml
+  # Argo CD's controllers exit when argocd-cm is missing, so the two config
+  # ConfigMaps must exist from the very first apply: they live here, not in a
+  # separate Application that Argo CD would first have to be running to sync.
+  - argocd-cm.yaml
+  - argocd-rbac-cm.yaml
   - namespace.yaml
   - projects.yaml
   - root.yaml

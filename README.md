@@ -62,8 +62,9 @@ SecretStore per namespace and a Gateway for `*.<name>.cloud.2143.me`.
   and ServerSideApply unless a comment explains why not.
 - Helm charts are referenced by chart repo + version, with values in
   `platform/<component>/values.yaml` through a `$values` source.
-- Two Applications must never manage the same object. `argocd` (control plane,
-  prune/selfHeal off) and `argocd-config` (argocd-cm/rbac-cm) are split for that
-  reason; so is the pending SSO Gateway vs the platform Gateway.
+- Two Applications must never manage the same object; that is why the pending
+  SSO Gateway is separate from the platform Gateway. `argocd` (control plane,
+  prune/selfHeal off) also owns argocd-cm/argocd-rbac-cm, because the
+  controllers exit without argocd-cm and it must come from the bootstrap apply.
 - `kubectl apply` is for bootstrap and for the one-time CA copy in
   `docs/enable-later.md`. Everything else is a push.
