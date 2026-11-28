@@ -1,0 +1,74 @@
+# PENDING, not synced by root: the deSEC webhook that solves DNS-01, and the
+# Secret it needs.
+#
+# Two sources on purpose. The webhook is an upstream chart, read from its git
+# repository at a pinned commit (the image tag is that same commit, so chart
+# and binary cannot drift); the ESO objects that put the deSEC token into Secret
+# desec-io-dns in this namespace are plain manifests in this repo. The chart's
+# own Role grants the webhook read on that one Secret and nothing else.
+#
+# Nothing here issues a certificate: it ships disabled until OpenBao holds
+# platform/cert-manager/desec. The ClusterIssuers that use it are wave 2
+# (apps-pending/cluster-issuers-dns01.yaml), after this Application is Ready.
+#
+# Manual sync policy on purpose: even after this file moves to apps/, nothing
+# rolls out until someone clicks Sync.
+#
+# Enable steps: docs/enable-later.md.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: desec-webhook
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  project: platform
+  sources:
+    - repoURL: https://github.com/2143-Labs/cert-manager-webhook-desec.git
+      targetRevision: ff6b88c38a8ac7c1b7ed547ef29f44df75d72425
+      path: deploy/desec-webhook
+      helm:
+        releaseName: desec-webhook
+        valuesObject:
+          # Must match groupName in the ClusterIssuers' webhook solver, or
+          # cert-manager's challenge POSTs are rejected by the APIService.
+          groupName: acme.2143.me
+          # The chart references .Values.replicaCount without a default in
+          # values.yaml, so it must be set here or the Deployment renders
+          # `replicas: <no value>`.
+          replicaCount: 1
+          image:
+            repository: ghcr.io/2143-labs/cert-manager-webhook-desec
+            # The commit, never `latest`: the chart and the binary are one
+            # artifact and the tag must name it.
+            tag: ff6b88c38a8ac7c1b7ed547ef29f44df75d72425
+          # Secret name the chart's Role grants `get` on in cert-manager; the
+          # ExternalSecret in platform/desec-webhook-secrets/ creates it.
+          secretsNames:
+            - desec-io-dns
+          # Cloud nodes only: plat-home is tainted 2143.me/home and sits on the
+          # home LAN.
+          nodeSelector:
+            2143.me/site: cloud
+    - repoURL: https://github.com/2143-Labs/cloud-argo.git
+      targetRevision: main
+      path: platform/desec-webhook-secrets
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: cert-manager
+  ignoreDifferences:
+    # cainjector writes the CA bundle into the APIService
+    # (`cert-manager.io/inject-ca-from`), so the live object always differs
+    # from the chart. Without this the Application would report OutOfSync
+    # forever and fight the injector if it were ever automated.
+    - group: apiregistration.k8s.io
+      kind: APIService
+      jqPathExpressions:
+        - .spec.caBundle
+  syncPolicy:
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true

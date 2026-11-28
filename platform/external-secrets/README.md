@@ -39,8 +39,9 @@ generated policies include that (see `scripts/bao-bootstrap.sh`).
 
 `platform/external-secrets/` deliberately ships no store objects: the owning
 Application renders the store next to the workload that needs it (as
-`platform/headscale/manifests/secretstore.yaml` and
-`platform/openbao-snapshots/manifests/secretstore.yaml` do).
+`platform/headscale/secretstore.yaml`, `platform/argocd-sso/secretstore.yaml`,
+`platform/desec-webhook-secrets/secretstore.yaml` and
+`platform/openbao-snapshots/secretstore.yaml` do).
 
 ```yaml
 apiVersion: external-secrets.io/v1
@@ -163,9 +164,12 @@ it is safe in this public repo, and it keeps the trust root auditable in git.
   kubectl -n openbao get secret openbao-ca -o jsonpath='{.data.ca\.crt}' | base64 -d
   ```
 
-  `platform/headscale/manifests/openbao-ca.yaml` ships with a placeholder for
-  exactly this reason; `docs/enable-later.md` has the fill-in step and it must
-  be done before the Application moves out of `apps-pending/`.
+  Every consumer namespace ships its own copy with the real PEM:
+  `platform/headscale/openbao-ca.yaml`, `platform/argocd-sso/openbao-ca.yaml`,
+  `platform/desec-webhook-secrets/openbao-ca.yaml`, and
+  `openbao.caBundle` in `charts/tenant/values.yaml` for tenants. Copy the PEM
+  from the command above whenever the CA is replaced; `docs/enable-later.md`
+  gates each Application on the copy being present.
 
 Rotation: the CA Certificate is `duration: 87600h` (10 years) with
 `privateKey.rotationPolicy: Never`. A renewal therefore keeps the same public

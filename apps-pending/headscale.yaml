@@ -2,8 +2,9 @@
 #
 # Headscale cannot start without the Pocket ID client secret
 # (platform/headscale/oidc) and has no value before the kube API is reachable
-# over the tailnet (A9). The CA ConfigMap also ships as a placeholder until
-# OpenBao has issued its CA. Manual sync policy on purpose.
+# over the tailnet (A9). The OIDC client ID and the OpenBao CA are already in
+# platform/headscale/; what remains is the secret in OpenBao. Manual sync policy
+# on purpose.
 #
 # Enable steps: docs/enable-later.md.
 apiVersion: argoproj.io/v1alpha1

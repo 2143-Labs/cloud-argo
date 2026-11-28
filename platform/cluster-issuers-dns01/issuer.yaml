@@ -1,0 +1,66 @@
+# DNS-01 ClusterIssuers, solved by the deSEC webhook in cert-manager.
+#
+# These exist for names that HTTP-01 cannot validate - wildcards
+# (`*.<tenant>.cloud.2143.me`) - and for anything else whose DNS record must
+# answer a challenge no HTTP route can. Concrete names keep using
+# letsencrypt-http01 from platform/cluster-issuers.
+#
+# The token comes from Secret desec-io-dns (ExternalSecret over
+# platform/cert-manager/desec), which the webhook chart is allowed to read and
+# cert-manager is not: cert-manager only posts a Challenge to the APIService.
+#
+# The selector lists only cloud.2143.me. cert-manager picks the solver entry by
+# selector, so this issuer refuses to solve anything outside that zone instead
+# of quietly creating a record in a zone nobody reviewed.
+#
+# Account keys are separate from the HTTP-01 issuers': an ACME account is tied
+# to one directory and one key, and sharing would couple two issuance paths.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-dns01
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    email: john@john2143.com
+    privateKeySecretRef:
+      name: letsencrypt-dns01-account-key
+    solvers:
+      - dns01:
+          webhook:
+            # Must equal groupName in the webhook's values
+            # (apps-pending/desec-webhook.yaml) and in its APIService name.
+            groupName: acme.2143.me
+            solverName: desec
+            config:
+              apiTokenSecretRef:
+                name: desec-io-dns
+                key: token
+        selector:
+          dnsZones:
+            - "cloud.2143.me"
+---
+# Same solver against the staging directory: higher rate limits for proving a
+# Certificate issues before switching the name to letsencrypt-dns01.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-staging-dns01
+spec:
+  acme:
+    server: https://acme-staging-v02.api.letsencrypt.org/directory
+    email: john@john2143.com
+    privateKeySecretRef:
+      name: letsencrypt-staging-dns01-account-key
+    solvers:
+      - dns01:
+          webhook:
+            groupName: acme.2143.me
+            solverName: desec
+            config:
+              apiTokenSecretRef:
+                name: desec-io-dns
+                key: token
+        selector:
+          dnsZones:
+            - "cloud.2143.me"
