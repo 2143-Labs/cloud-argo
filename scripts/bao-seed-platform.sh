@@ -1,0 +1,67 @@
+#!/bin/sh
+# Store the platform secrets that the ExternalSecrets read (docs/openbao.md).
+# Run after bao-bootstrap.sh, logged in with a token that may write platform/:
+#
+#   kubectl -n openbao cp scripts/bao-seed-platform.sh openbao-0:/tmp/bao-seed-platform.sh
+#   kubectl -n openbao exec -it openbao-0 -- \
+#     env BAO_ADDR=https://127.0.0.1:8200 BAO_CACERT=/openbao/tls/ca.crt sh /tmp/bao-seed-platform.sh
+#
+# Each value is read from the terminal with echo off and written without a
+# trailing newline; nothing reaches argv, history or the screen. Re-running
+# overwrites. To (re)seed only some entries, name them:
+#   sh /tmp/bao-seed-platform.sh desec argocd headscale openbao-b2 cnpg-b2
+set -eu
+
+: "${BAO_ADDR:=https://127.0.0.1:8200}"
+: "${BAO_CACERT:=/openbao/tls/ca.crt}"
+export BAO_ADDR BAO_CACERT
+
+[ -r /dev/tty ] || { echo "error: needs a terminal (kubectl exec -it)" >&2; exit 1; }
+bao token lookup >/dev/null 2>&1 || { echo "error: not logged in; run 'bao login' first" >&2; exit 1; }
+bao secrets list | awk '{print $1}' | grep -qx 'platform/' \
+  || { echo "error: platform/ is not mounted; run bao-bootstrap.sh first" >&2; exit 1; }
+
+trap 'stty echo </dev/tty 2>/dev/null || true' EXIT INT TERM
+
+# store <put|patch> <path under platform/> <key> <what to paste>
+store() {
+  printf '%s: ' "$4" >/dev/tty
+  stty -echo </dev/tty
+  IFS= read -r v </dev/tty || v=""
+  stty echo </dev/tty
+  printf '\n' >/dev/tty
+  [ -n "$v" ] || { echo "error: empty value for platform/$2 $3" >&2; exit 1; }
+  printf '%s' "$v" | bao kv "$1" "platform/$2" "$3=-" >/dev/null
+  v=""
+  echo "  platform/$2 $3: stored"
+}
+
+seed() {
+  case "$1" in
+    desec) store put cert-manager/desec token "deSEC token (cloud-cert-manager)" ;;
+    argocd) store put argocd/oidc clientSecret "Pocket ID client secret of cloud-argocd" ;;
+    headscale) store put headscale/oidc clientSecret "Pocket ID client secret of cloud-headscale" ;;
+    openbao-b2)
+      store put openbao/b2-snapshots AWS_ACCESS_KEY_ID "B2 keyID of the openbao/ key"
+      store patch openbao/b2-snapshots AWS_SECRET_ACCESS_KEY "B2 applicationKey of the openbao/ key"
+      ;;
+    cnpg-b2)
+      store put cnpg-system/b2 AWS_ACCESS_KEY_ID "B2 keyID of the cnpg/platform/ key"
+      store patch cnpg-system/b2 AWS_SECRET_ACCESS_KEY "B2 applicationKey of the cnpg/platform/ key"
+      ;;
+    *) echo "error: unknown entry '$1' (desec argocd headscale openbao-b2 cnpg-b2)" >&2; exit 1 ;;
+  esac
+}
+
+if [ "$#" -eq 0 ]; then set -- desec argocd headscale openbao-b2 cnpg-b2; fi
+for e in "$@"; do seed "$e"; done
+
+# Presence check: prints key names and value lengths, never values.
+echo
+echo "Check (key: length):"
+for pk in cert-manager/desec:token argocd/oidc:clientSecret headscale/oidc:clientSecret \
+  openbao/b2-snapshots:AWS_ACCESS_KEY_ID openbao/b2-snapshots:AWS_SECRET_ACCESS_KEY \
+  cnpg-system/b2:AWS_ACCESS_KEY_ID cnpg-system/b2:AWS_SECRET_ACCESS_KEY; do
+  n=$(bao kv get -field="${pk#*:}" "platform/${pk%%:*}" 2>/dev/null | wc -c) || n=0
+  printf '  platform/%s %s: %s\n' "${pk%%:*}" "${pk#*:}" "$( [ "$n" -gt 0 ] && echo "$n chars" || echo MISSING )"
+done
