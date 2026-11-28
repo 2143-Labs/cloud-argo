@@ -47,3 +47,12 @@ metadata:
 spec:
   policyName: home-opt-in
   validationActions: [Deny]
+  # kube-system is k3s's own: local-path-provisioner's helper pods tolerate
+  # every taint (operator Exists, no key) so they can create volumes on any
+  # node, plat-home included. Nothing but the platform can create pods there.
+  matchResources:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values: [kube-system]
