@@ -13,7 +13,8 @@
 # BAO_OIDC_CLIENT_ID, BAO_OIDC_CLIENT_SECRET); when they are, no prompt appears.
 #
 # What it creates (root namespace):
-#   * audit device `file` writing to stdout (collected by kubectl logs)
+#   (audit devices are NOT created here: OpenBao 2.x refuses API-created audit
+#   devices; they belong in the server config `audit` stanza)
 #   * kubernetes auth (in-cluster config) + one role per consumer namespace
 #   * KV v2 mount `platform/`
 #   * OIDC auth (Pocket ID) + role `default` for the platform-admins group
@@ -76,13 +77,13 @@ fi
 say "OpenBao is unsealed and reachable at ${BAO_ADDR}"
 
 # --- Audit device ----------------------------------------------------------
-# Records go to stdout so they appear in the pod log without a second storage
-# dependency (same choice as the home cluster).
-if bao audit list | awk '{print $1}' | grep -qx 'file/'; then
-  say "audit device file/: present"
+# OpenBao 2.x rejects `bao audit enable` unless the server sets
+# unsafe_allow_api_audit_creation (default false, CVE-2025-54997). Audit
+# devices are declared in the server config instead, so only report here.
+if bao audit list 2>/dev/null | grep -q '/'; then
+  say "audit devices: present"
 else
-  bao audit enable file file_path=stdout >/dev/null
-  say "audit device file/: enabled (stdout)"
+  say "audit devices: none (declare one in the server config audit stanza)"
 fi
 
 # --- Kubernetes auth -------------------------------------------------------
