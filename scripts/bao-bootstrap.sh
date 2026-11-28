@@ -1,0 +1,224 @@
+#!/usr/bin/env bash
+# One-time (idempotent) OpenBao configuration for the platform cluster.
+#
+# Recommended run (interactive prompts need a TTY; the token is never on the
+# command line):
+#
+#   kubectl -n openbao cp scripts/bao-bootstrap.sh openbao-0:/tmp/bao-bootstrap.sh
+#   kubectl -n openbao exec -it openbao-0 -- \
+#     env BAO_ADDR=https://127.0.0.1:8200 sh /tmp/bao-bootstrap.sh
+#
+# or from a workstation with the bao CLI and a port-forward to the active pod.
+# All inputs can also be supplied as environment variables (BAO_TOKEN,
+# BAO_OIDC_CLIENT_ID, BAO_OIDC_CLIENT_SECRET); when they are, no prompt appears.
+#
+# What it creates (root namespace):
+#   * audit device `file` writing to stdout (collected by kubectl logs)
+#   * kubernetes auth (in-cluster config) + one role per consumer namespace
+#   * KV v2 mount `platform/`
+#   * OIDC auth (Pocket ID) + role `default` for the platform-admins group
+#   * policies: platform-admin, eso-<namespace>, openbao-snapshot
+#
+# It prints the secret paths the owner still has to seed; it never writes or
+# prints a secret value.
+set -euo pipefail
+
+if ! command -v bao >/dev/null 2>&1; then
+  echo "error: bao CLI not found" >&2
+  exit 1
+fi
+
+: "${BAO_ADDR:?set BAO_ADDR, e.g. https://openbao-active.openbao.svc:8200}"
+
+# Read one line from the controlling terminal without echo. Falls back to a
+# hard error when there is no TTY: a secret must never be piped or echoed.
+prompt_hidden() {
+  local prompt="$1" value=""
+  if [ ! -r /dev/tty ]; then
+    echo "error: no TTY for ${prompt}; set the matching environment variable instead" >&2
+    exit 1
+  fi
+  printf '%s' "$prompt" >/dev/tty
+  stty -echo </dev/tty 2>/dev/null || true
+  IFS= read -r value </dev/tty
+  stty echo </dev/tty 2>/dev/null || true
+  printf '\n' >/dev/tty
+  printf '%s' "$value"
+}
+
+prompt_plain() {
+  local prompt="$1" value=""
+  if [ ! -r /dev/tty ]; then
+    echo "error: no TTY for ${prompt}; set the matching environment variable instead" >&2
+    exit 1
+  fi
+  printf '%s' "$prompt" >/dev/tty
+  IFS= read -r value </dev/tty
+  printf '%s' "$value"
+}
+
+if [ -z "${BAO_TOKEN:-}" ]; then
+  BAO_TOKEN="$(prompt_hidden 'OpenBao root token: ')"
+  export BAO_TOKEN
+fi
+
+# Consumer namespaces. Each name is both the Kubernetes namespace and (by
+# convention) the OpenBao kubernetes-auth role name.
+NAMESPACES="cert-manager argocd headscale openbao cnpg-system"
+
+say() { printf '%s\n' "$*"; }
+
+# --- Preflight -------------------------------------------------------------
+if ! bao status >/dev/null 2>&1; then
+  echo "error: OpenBao at ${BAO_ADDR} is sealed or unreachable" >&2
+  exit 1
+fi
+say "OpenBao is unsealed and reachable at ${BAO_ADDR}"
+
+# --- Audit device ----------------------------------------------------------
+# Records go to stdout so they appear in the pod log without a second storage
+# dependency (same choice as the home cluster).
+if bao audit list | awk '{print $1}' | grep -qx 'file/'; then
+  say "audit device file/: present"
+else
+  bao audit enable file file_path=stdout >/dev/null
+  say "audit device file/: enabled (stdout)"
+fi
+
+# --- Kubernetes auth -------------------------------------------------------
+# Running inside a server pod, the auth method picks up the pod's service
+# account, CA and API address automatically; only the host is set.
+if bao auth list | awk '{print $1}' | grep -qx 'kubernetes/'; then
+  say "auth kubernetes/: present"
+else
+  bao auth enable kubernetes >/dev/null
+  say "auth kubernetes/: enabled"
+fi
+bao write auth/kubernetes/config kubernetes_host="https://kubernetes.default.svc:443" >/dev/null
+
+# --- KV v2 -----------------------------------------------------------------
+# Path convention for every platform secret: platform/<namespace>/<name>.
+# One mount, one subtree per namespace, so a namespace's ESO role can be
+# scoped to its own prefix.
+if bao secrets list | awk '{print $1}' | grep -qx 'platform/'; then
+  say "secrets platform/: present (kv-v2)"
+else
+  bao secrets enable -path=platform -version=2 kv >/dev/null
+  say "secrets platform/: enabled (kv-v2)"
+fi
+
+# --- Policies --------------------------------------------------------------
+# platform-admin: the humans (Pocket ID group platform-admins). Full control.
+bao policy write platform-admin - >/dev/null <<'POLICY'
+path "*" {
+  capabilities = ["create", "read", "update", "delete", "list", "patch", "sudo"]
+}
+POLICY
+say "policy platform-admin: written"
+
+# eso-<namespace>: read-only over that namespace's subtree, plus the mount
+# lookup ESO performs when it validates a SecretStore (sys/mounts/<path>).
+for ns in $NAMESPACES; do
+  bao policy write "eso-${ns}" - >/dev/null <<POLICY
+path "platform/data/${ns}/*" {
+  capabilities = ["read"]
+}
+path "platform/metadata/${ns}/*" {
+  capabilities = ["read", "list"]
+}
+path "sys/mounts" {
+  capabilities = ["read", "list"]
+}
+path "sys/mounts/*" {
+  capabilities = ["read", "list"]
+}
+POLICY
+done
+say "policies eso-<namespace>: written (${NAMESPACES})"
+
+# openbao-snapshot: exactly what `bao operator raft snapshot save` calls.
+bao policy write openbao-snapshot - >/dev/null <<'POLICY'
+path "sys/storage/raft/snapshot" {
+  capabilities = ["read"]
+}
+POLICY
+say "policy openbao-snapshot: written"
+
+# --- Kubernetes auth roles -------------------------------------------------
+# One role per consumer namespace, bound to ServiceAccount `eso` in that
+# namespace only. Role name == namespace is the convention the SecretStores use.
+for ns in $NAMESPACES; do
+  bao write "auth/kubernetes/role/${ns}" \
+    bound_service_account_names=eso \
+    bound_service_account_namespaces="$ns" \
+    policies="eso-${ns}" \
+    ttl=1h >/dev/null
+done
+say "kubernetes roles: written (${NAMESPACES})"
+
+# The snapshot agent authenticates as its own ServiceAccount, not as ESO.
+bao write auth/kubernetes/role/openbao-snapshot \
+  bound_service_account_names=openbao-snapshot \
+  bound_service_account_namespaces=openbao \
+  policies=openbao-snapshot \
+  ttl=1h >/dev/null
+say "kubernetes role openbao-snapshot: written"
+
+# --- OIDC (Pocket ID) ------------------------------------------------------
+# Client ID is public; the secret is read without echo, used, then unset.
+if [ -z "${BAO_OIDC_CLIENT_ID:-}" ]; then
+  BAO_OIDC_CLIENT_ID="$(prompt_plain 'Pocket ID client id (cloud-openbao): ')"
+fi
+if [ -z "${BAO_OIDC_CLIENT_SECRET:-}" ]; then
+  BAO_OIDC_CLIENT_SECRET="$(prompt_hidden 'Pocket ID client secret: ')"
+fi
+
+if bao auth list | awk '{print $1}' | grep -qx 'oidc/'; then
+  say "auth oidc/: present"
+else
+  bao auth enable oidc >/dev/null
+  say "auth oidc/: enabled"
+fi
+
+# Secret via stdin, not argv: `ps` inside the pod must never show it.
+bao write auth/oidc/config - >/dev/null <<CONFIG
+oidc_discovery_url=https://au.2143.me
+oidc_client_id=${BAO_OIDC_CLIENT_ID}
+oidc_client_secret=${BAO_OIDC_CLIENT_SECRET}
+default_role=default
+CONFIG
+unset BAO_OIDC_CLIENT_SECRET
+say "auth oidc/config: written"
+
+# Role `default`: members of the Pocket ID group platform-admins become
+# platform-admin. `bound_claims` matches membership in a list-valued claim.
+bao write auth/oidc/role/default \
+  role_type=oidc \
+  user_claim=email \
+  groups_claim=groups \
+  oidc_scopes="openid,profile,email" \
+  bound_audiences="$BAO_OIDC_CLIENT_ID" \
+  bound_claims='{"groups":"platform-admins"}' \
+  allowed_redirect_uris="https://bao.cloud.2143.me/ui/vault/auth/oidc/oidc/callback,http://localhost:8250/oidc/callback" \
+  policies=platform-admin \
+  ttl=1h >/dev/null
+say "auth oidc/role/default: written (group platform-admins -> platform-admin)"
+
+# --- What the owner still has to seed -------------------------------------
+cat <<'SEEDS'
+
+Bootstrap complete. Seed these values with `bao kv put` (names and keys only;
+values never belong in git):
+
+  platform/cert-manager/desec      token
+  platform/argocd/oidc             clientSecret
+  platform/headscale/oidc          clientSecret
+  platform/openbao/b2-snapshots    AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY
+  platform/cnpg-system/b2          AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY
+
+Example (replace <value>):
+  bao kv put platform/headscale/oidc clientSecret=<value>
+
+The root token and client secrets are NOT stored here. Revoke the root token
+when done: bao token revoke -self
+SEEDS

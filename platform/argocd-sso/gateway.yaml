@@ -1,0 +1,38 @@
+# The Argo CD hostname gets its own small Gateway rather than a new listener on
+# the `platform` Gateway: the platform Gateway is owned by the
+# platform-gateway Application, and Gateway API has no way for a second
+# Application to add a listener to it (a kustomize patch would make two
+# Applications manage one object - exactly what the repo forbids).
+#
+# Traefik serving two Gateways on the same entrypoint port (9443) is the
+# assumption here: listeners differ by hostname, so they cannot conflict.
+# Verify it when enabling (docs/enable-later.md).
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: argocd
+  namespace: traefik
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-http01
+spec:
+  gatewayClassName: traefik
+  listeners:
+    - name: argo-https
+      protocol: HTTPS
+      port: 9443
+      hostname: argo.cloud.2143.me
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: argo-cloud-2143-me-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values:
+                  - argocd

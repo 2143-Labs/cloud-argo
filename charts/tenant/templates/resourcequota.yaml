@@ -1,0 +1,36 @@
+{{- include "tenant.validate" . -}}
+{{- /*
+One ResourceQuota per workload namespace. The node-port and load-balancer caps
+are at 0 on purpose: tenant services are reachable through the shared edge
+Gateway, and a NodePort would punch a hole in the node's firewall-adjacent
+surface. The cluster-wide policy also refuses those Service types; the quota is
+the second lock.
+*/}}
+{{- range $ns := .Values.namespaces }}
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: tenant-quota
+  namespace: {{ include "tenant.ns" (dict "root" $ "name" $ns) }}
+  labels:
+    {{- include "tenant.labels" $ | nindent 4 }}
+spec:
+  hard:
+    requests.cpu: {{ $.Values.quota.cpu | quote }}
+    requests.memory: {{ $.Values.quota.memory | quote }}
+    limits.cpu: {{ $.Values.quota.limitsCpu | quote }}
+    limits.memory: {{ $.Values.quota.limitsMemory | quote }}
+    requests.storage: {{ $.Values.quota.storage | quote }}
+    persistentvolumeclaims: {{ $.Values.quota.pvcs | quote }}
+    pods: {{ $.Values.quota.pods | quote }}
+    services: {{ $.Values.quota.services | quote }}
+    services.nodeports: "0"
+    services.loadbalancers: "0"
+    count/deployments.apps: {{ $.Values.quota.deployments | quote }}
+    count/statefulsets.apps: {{ $.Values.quota.statefulsets | quote }}
+    count/jobs.batch: {{ $.Values.quota.jobs | quote }}
+    count/cronjobs.batch: {{ $.Values.quota.cronjobs | quote }}
+    count/configmaps: {{ $.Values.quota.configmaps | quote }}
+    count/secrets: {{ $.Values.quota.secrets | quote }}
+---
+{{- end }}

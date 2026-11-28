@@ -1,0 +1,160 @@
+# headscale 0.29.7 for the platform cluster.
+#
+# This is the *cloud* tailnet (net.cloud.2143.me), separate from the home
+# headscale. Only plat-bos and plat-nyc join it, tagged tag:kube-api; plat-home
+# never does, because tailnet peers exchange public endpoints and a friend's
+# client must not learn the home WAN address.
+#
+# Tenants get 100.64.0.0/10 addresses and exactly one useful destination: the
+# kube API on 6443.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: headscale-config
+  namespace: headscale
+data:
+  config.yaml: |
+    server_url: https://net.cloud.2143.me
+    listen_addr: 0.0.0.0:8080
+    metrics_listen_addr: 0.0.0.0:9090
+    grpc_listen_addr: 0.0.0.0:50443
+    grpc_allow_insecure: false
+
+    noise:
+      private_key_path: /var/lib/headscale/noise_private.key
+
+    prefixes:
+      v4: 100.64.0.0/10
+      v6: fd7a:115c:a1e0::/48
+      allocation: sequential
+
+    # Tailscale's public DERP map. The platform runs no relay of its own: a
+    # relay on plat-home would publish the home address, and one on the cloud
+    # nodes would be another public service to keep patched.
+    derp:
+      server:
+        enabled: false
+      urls:
+        - https://controlplane.tailscale.com/derpmap/default
+      paths: []
+      auto_update_enabled: true
+      update_frequency: 3h
+
+    disable_check_updates: true
+
+    node:
+      # New devices registered through Pocket ID expire after three years.
+      expiry: 3y
+      ephemeral:
+        inactivity_timeout: 120s
+
+    database:
+      type: sqlite
+      sqlite:
+        path: /var/lib/headscale/db.sqlite
+        write_ahead_log: true
+        wal_autocheckpoint: 1000
+
+    log:
+      level: info
+      format: text
+
+    policy:
+      mode: file
+      path: /etc/headscale/policy.hujson
+
+    dns:
+      magic_dns: true
+      base_domain: ts.cloud.2143.me
+      override_local_dns: true
+      nameservers:
+        global:
+          - 1.1.1.1
+          - 1.0.0.1
+          - 2606:4700:4700::1111
+          - 2606:4700:4700::1001
+      split: {}
+      search_domains: []
+      extra_records:
+        # kube.cloud.2143.me resolves to the two tagged nodes' tailnet
+        # addresses. They are assigned by headscale when the nodes join (A9),
+        # so this ships as a placeholder and A9 replaces both values with the
+        # addresses from `headscale nodes list`. One record per address.
+        - name: kube.cloud.2143.me
+          type: A
+          value: REPLACE_IN_A9_WITH_PLAT_BOS_TAILNET_IP
+        - name: kube.cloud.2143.me
+          type: A
+          value: REPLACE_IN_A9_WITH_PLAT_NYC_TAILNET_IP
+
+    unix_socket: /var/run/headscale/headscale.sock
+    unix_socket_permission: "0770"
+
+    logtail:
+      enabled: false
+
+    taildrop:
+      enabled: true
+
+    oidc:
+      issuer: https://au.2143.me
+      # Pocket ID client `cloud-headscale`. The value is public; the secret comes
+      # from Secret headscale-oidc (ExternalSecret platform/headscale/oidc).
+      client_id: REPLACE_WITH_CLOUD_HEADSCALE_CLIENT_ID
+      scope:
+        - openid
+        - profile
+        - email
+      pkce:
+        enabled: true
+        method: S256
+      use_expiry_from_token: false
+      # Fail fast rather than silently falling back to CLI-created users.
+      only_start_if_oidc_is_available: true
+      # Only platform admins may join the tailnet. A tenant's devices are
+      # admitted by adding the tenant's Pocket ID group here as well, e.g.
+      #   - tenant-canary
+      # headscale has no wildcard group matching, so one line per tenant; the
+      # ACL below is what limits what those devices can reach.
+      allowed_groups:
+        - platform-admins
+  # HuJSON policy (policy.mode: file above). Only explicit accepts exist:
+  # headscale has no implicit self-access, so a group that is not named as a
+  # `src` cannot open any connection.
+  policy.hujson: |
+    {
+      "groups": {
+        // Platform admins: full tailnet access, every port, both directions.
+        "group:platform-admins": ["john@2143.me"],
+
+        // One group per friend tenant. The tenant onboarding adds the member's
+        // Pocket ID email here and the group to allowed_groups above. The empty
+        // template below is intentional: an empty group matches nobody, so it
+        // is safe to keep in git.
+        "group:tenant-canary": []
+      },
+      "tagOwners": {
+        // Only admins may tag a node as a control-plane API endpoint. A tenant
+        // must never be able to mint tag:kube-api and impersonate the API.
+        "tag:kube-api": ["group:platform-admins"]
+      },
+      "acls": [
+        // Admins reach everything, including the tagged API nodes.
+        {
+          "action": "accept",
+          "src": ["group:platform-admins"],
+          "dst": ["*:*"]
+        },
+
+        // Tenants reach exactly one port on exactly one tag: the Kubernetes API
+        // on plat-bos/plat-nyc. There is no rule between tenants and no rule
+        // from a tenant to anything else, so they cannot see each other or the
+        // platform's other services. kubectl then authenticates through Pocket
+        // ID (kube-apiserver OIDC) and RBAC decides what the identity may do.
+        {
+          "action": "accept",
+          "src": ["group:tenant-canary"],
+          "dst": ["tag:kube-api:6443"]
+        }
+      ]
+    }

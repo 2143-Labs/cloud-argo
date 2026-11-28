@@ -1,0 +1,59 @@
+# Argo CD manages its own control plane from bootstrap/argocd (the same tree
+# the one-time `kubectl apply -k` used), so version bumps and cmd-params
+# changes deploy through git like everything else.
+#
+# Split into two Applications on purpose:
+#   - `argocd` (this file): the vendored upstream install.yaml, AppProjects and
+#     the root Application.
+#   - `argocd-config` (apps/argocd-config.yaml): argocd-cm and argocd-rbac-cm.
+# A single Application with two sources would force one syncPolicy on both, and
+# the config ConfigMaps need prune+selfHeal while the control plane must never
+# be pruned. Keeping them apart also means a broken argocd-cm sync cannot take
+# the controller down with it.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: argocd
+  namespace: argocd
+  # Earliest wave: this Application only adopts what bootstrap already applied.
+  annotations:
+    argocd.argoproj.io/sync-wave: "-20"
+  # No resources-finalizer on purpose: deleting this Application must not
+  # cascade-delete Argo CD's own control plane.
+spec:
+  project: platform
+  source:
+    repoURL: https://github.com/2143-Labs/cloud-argo.git
+    targetRevision: main
+    path: bootstrap/argocd
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    # Automated so a vendored version bump rolls out without a human click —
+    # but prune and selfHeal stay OFF. This Application manages argocd-server,
+    # the controller and the CRDs; a bad render must never be able to delete
+    # them. Do not enable either without a separate, explicit decision.
+    automated:
+      prune: false
+      selfHeal: false
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+  ignoreDifferences:
+    # argocd-secret holds generated keys (server.secretkey, tls.crt/key,
+    # webhook secrets) that Argo CD and the API server write.
+    - group: ""
+      kind: Secret
+      name: argocd-secret
+      jsonPointers:
+        - /data
+    # The webhook CA bundles are injected at runtime by Argo CD's cert controller.
+    - group: admissionregistration.k8s.io
+      kind: ValidatingWebhookConfiguration
+      jqPathExpressions:
+        - '.webhooks[].clientConfig.caBundle'
+    - group: admissionregistration.k8s.io
+      kind: MutatingWebhookConfiguration
+      jqPathExpressions:
+        - '.webhooks[].clientConfig.caBundle'

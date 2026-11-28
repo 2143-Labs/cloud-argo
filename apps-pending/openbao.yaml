@@ -1,0 +1,46 @@
+# OpenBao: the platform's own secret store, not a Vault client.
+#
+# Three raft voters, one per node (plat-home included, hence the namespace
+# label and the toleration). Internal TLS comes from cert-manager; the seal key
+# is a hostPath file from agenix on each node, never a Kubernetes Secret. There
+# is deliberately no public route here - the UI/API route ships in
+# apps-pending/openbao-route.yaml and must not exist before OIDC auth is proven.
+#
+# The namespace is a plain manifest rather than CreateNamespace because it must
+# carry 2143.me/home-allowed=true for the VAP that gates home-node tolerations.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: openbao
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+spec:
+  project: platform
+  sources:
+    - repoURL: https://openbao.github.io/openbao-helm
+      chart: openbao
+      targetRevision: 0.30.8
+      helm:
+        releaseName: openbao
+        skipTests: true
+        valueFiles:
+          - $values/platform/openbao/values.yaml
+    - repoURL: https://github.com/2143-Labs/cloud-argo.git
+      targetRevision: main
+      ref: values
+    - repoURL: https://github.com/2143-Labs/cloud-argo.git
+      targetRevision: main
+      path: platform/openbao/namespace
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: openbao
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true

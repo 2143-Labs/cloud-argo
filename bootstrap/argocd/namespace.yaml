@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: argocd
+  labels:
+    app.kubernetes.io/part-of: argocd
+    # baseline, not restricted: Argo CD v3.5.2's own manifests do not set a full
+    # restricted profile (seccomp/caps) on every component. Baseline still bans
+    # host namespaces and privileged containers, which is what matters here.
+    pod-security.kubernetes.io/enforce: baseline

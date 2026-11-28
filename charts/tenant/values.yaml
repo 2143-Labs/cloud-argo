@@ -1,0 +1,149 @@
+# Values for one tenant of the platform cluster.
+#
+# One file in tenants/<tenant>.yaml per friend; apps/tenants.yaml renders this
+# chart once per file. The contract is documented in tenants/README.md and
+# docs/tenancy.md; this file is the authoritative list of accepted keys.
+
+# Required. DNS label ([a-z0-9-], at most 40 characters). Every namespace this
+# chart creates is named t-<tenant>-<ns>, so keep it short.
+tenant: ""
+
+# Required. Pocket ID group that owns the tenant, e.g. tenant-alice. This is
+# the raw group name from the OIDC groups claim; the chart adds the "oidc:"
+# prefix that the kube-apiserver applies when it renders Kubernetes RBAC
+# subjects, and leaves it off for Argo CD's own RBAC, which sees the claim.
+oidcGroup: ""
+
+# Git repositories the tenant's Argo Applications may deploy from. Exact URLs
+# only - an AppProject sourceRepos entry is not a glob.
+repos: []
+
+# Workload namespaces, without the t-<tenant>- prefix. t-<tenant>-argo is
+# always created in addition and holds the tenant's Application objects.
+namespaces: []
+
+# Per-namespace ResourceQuota. Values are strings, as the API requires.
+# limitsCpu/limitsMemory cap the sum of container limits, which is what stops a
+# tenant from declaring a 1-core request with a 64-core limit.
+quota:
+  cpu: "2"
+  memory: 4Gi
+  limitsCpu: "4"
+  limitsMemory: 8Gi
+  storage: 20Gi
+  pvcs: "4"
+  pods: "30"
+  services: "10"
+  deployments: "20"
+  statefulsets: "5"
+  jobs: "20"
+  cronjobs: "5"
+  configmaps: "50"
+  secrets: "50"
+
+# LimitRange defaults and per-container ceiling. PSA restricted requires every
+# container to set requests and limits; these keep a manifest without them
+# admissible while staying under the quota above.
+limitRange:
+  default:
+    cpu: 500m
+    memory: 512Mi
+  defaultRequest:
+    cpu: 100m
+    memory: 128Mi
+  max:
+    cpu: "2"
+    memory: 2Gi
+
+# Informational. gVisor is applied to every pod in a namespace labelled
+# 2143.me/tenant by the cluster-wide MutatingAdmissionPolicy in
+# platform/policy/, so a tenant cannot opt out; the chart refuses any other
+# value and records it as a namespace annotation for auditability.
+runtimeClass: gvisor
+
+# Refused at render time. The home node (plat-home) is tainted 2143.me/home and
+# must never run tenant workloads: it sits on the home LAN and its storage and
+# network are not rated for untrusted code.
+homeAllowed: false
+
+# Reviewed custom domains for this tenant, each served over HTTPS with its own
+# HTTP-01 certificate. Add a DNS A record for the name (both cloud edge IPs)
+# before adding it here, and get review: a hostname implies a public route.
+# *.<tenant>.<domain> is granted by wildcardTLS below, not by this list.
+hostnames: []
+
+# Serve *.<tenant>.<domain>. A wildcard certificate needs DNS-01, and the
+# letsencrypt-dns01 ClusterIssuer is pending until the deSEC token exists
+# (docs/enable-later.md), so this is off by default. Turning it on switches the
+# Gateway's cert-manager issuer annotation to letsencrypt-dns01 for all of the
+# tenant's listeners.
+wildcardTLS: false
+
+# Base domain for the wildcard listener.
+domain: cloud.2143.me
+
+edge:
+  # Namespace of the shared Traefik install; the tenant Gateway lives here so a
+  # tenant cannot edit its own ingress path.
+  namespace: traefik
+  gatewayClass: traefik
+  # Source addresses the edge reaches tenant pods from, as ipBlocks.
+  #
+  # Traefik runs hostNetwork, so it has no pod IP and is not covered by the
+  # traefik namespaceSelector below. Its packets arrive from a node address,
+  # and which one is not obvious:
+  #   * kube-router already accepts traffic from the pod's own node, so a
+  #     same-node hit needs no rule here;
+  #   * a cross-node hit is routed to the pod through flannel, and the source
+  #     is one of the node's addresses - the mesh address (10.98.1.x), or the
+  #     flannel/cni gateway addresses (10.42.<n>.0 / 10.42.<n>.1), depending on
+  #     source-address selection. Both forms are listed so the route works
+  #     whichever one the kernel picks.
+  # UNVERIFIED until A10 measures the real source; scripts/verify-tenant.sh
+  # reports the edge path, and docs/tenancy.md says how to read the source out
+  # of conntrack if it fails. The two per-node gateway entries are derived from
+  # the podCIDRs plat-bos=10.42.0.0/24 and plat-nyc=10.42.1.0/24 (2026-11-28);
+  # if a node is reinstalled with a different podCIDR, update this list.
+  sources:
+    - 10.98.1.11/32      # plat-bos mesh
+    - 10.98.1.12/32      # plat-nyc mesh
+    - 10.42.0.0/32       # plat-bos flannel.1
+    - 10.42.0.1/32       # plat-bos cni0
+    - 10.42.1.0/32       # plat-nyc flannel.1
+    - 10.42.1.1/32       # plat-nyc cni0
+  sourcesIPv6:
+    - fd00:98::11/128    # plat-bos mesh ULA
+    - fd00:98::12/128    # plat-nyc mesh ULA
+  # Port the shared Traefik listens on for HTTPS Gateways (127.0.0.1:9443,
+  # PROXY protocol from nginx). Every tenant Gateway uses it.
+  httpsPort: 9443
+  # cert-manager ClusterIssuers. The HTTP-01 issuer exists from bootstrap; the
+  # DNS-01 issuer needs the deSEC token and is only used for wildcards.
+  http01Issuer: letsencrypt-http01
+  dns01Issuer: letsencrypt-dns01
+
+# OpenBao namespace and path the tenant's SecretStores read.
+openbao:
+  server: https://openbao-active.openbao.svc:8200
+  # OpenBao namespace created for this tenant by scripts/bao-tenant.sh.
+  namespace: ""            # defaults to t-<tenant>
+  kvMount: kv
+  authMount: kubernetes
+  role: eso
+  # ESO in a namespaced SecretStore can only read a CA from its own namespace,
+  # and there is no trust-manager, so the CA certificate is committed as a
+  # ConfigMap per namespace: a public certificate is safe in this public repo
+  # and keeps the trust root auditable (platform/external-secrets/README.md).
+  # The chart renders it in every workload namespace. Replace the placeholder in
+  # tenants/<tenant>.yaml with the PEM from
+  #   kubectl -n openbao get secret openbao-ca -o jsonpath='{.data.ca\.crt}' | base64 -d
+  caConfigMap: openbao-ca
+  caKey: ca.crt
+  caBundle: |
+    REPLACE_WITH_OPENBAO_CA_CERTIFICATE_BEFORE_ENABLING
+
+argo:
+  # Argo CD control-plane namespace and the AppProject generated Applications
+  # use (the tenants ApplicationSet is project platform).
+  namespace: argocd
+  project: platform

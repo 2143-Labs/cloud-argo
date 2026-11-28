@@ -1,0 +1,38 @@
+# bao.cloud.2143.me. A dedicated Gateway (not a new listener on `platform`)
+# because the `platform` Gateway is owned by the platform-gateway Application,
+# and two Applications must never manage one object.
+#
+# Traefik serving several Gateways on entrypoint 9443 is the assumption shared
+# with the argocd-sso route: listeners differ by hostname, so they cannot
+# conflict. Verify when enabling.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: openbao
+  namespace: traefik
+  annotations:
+    # cert-manager's Gateway shim turns the certificateRef into a Certificate
+    # and issues it with HTTP-01 through the platform Gateway's http listener.
+    cert-manager.io/cluster-issuer: letsencrypt-http01
+spec:
+  gatewayClassName: traefik
+  listeners:
+    - name: bao-https
+      protocol: HTTPS
+      port: 9443
+      hostname: bao.cloud.2143.me
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: bao-cloud-2143-me-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values:
+                  - openbao

@@ -1,0 +1,287 @@
+# OpenBao chart 0.30.8 (image pinned to 2.6.2) on the three platform voters.
+#
+# What makes this cluster different from the home one:
+#   * raft storage is `local-path`, one PVC per voter, which means a pod cannot
+#     move to another node while its data lives on the old one. Anti-affinity is
+#     therefore required, not preferred, and a lost node costs that raft member
+#     until it returns (quorum is the other two).
+#   * the seal key is a file on each node, mounted from /run/openbao-seal as a
+#     hostPath directory and read by group 64100. It never becomes a Secret.
+#   * TLS is internal only: cert-manager's self-signed CA signs the server cert,
+#     and both the gateway and ESO validate it against that CA.
+global:
+  tlsDisable: false
+
+# Not used: pods read secrets through External Secrets, not through a sidecar.
+injector:
+  enabled: false
+csi:
+  enabled: false
+
+ui:
+  enabled: true
+
+# The chart's snapshot agent is off: the snapshot CronJob is its own Application
+# (apps-pending/openbao-snapshots.yaml) so it can be enabled after its B2
+# credentials exist.
+snapshotAgent:
+  enabled: false
+
+server:
+  enabled: true
+  image:
+    registry: quay.io
+    repository: openbao/openbao
+    tag: "2.6.2"
+  updateStrategyType: RollingUpdate
+  podManagementPolicy: Parallel
+  dev:
+    enabled: false
+  standalone:
+    enabled: false
+
+  ha:
+    enabled: true
+    replicas: 3
+    # Clients (Traefik, ESO, the snapshot agent) all use the active service.
+    apiAddr: https://openbao-active.openbao.svc:8200
+    raft:
+      enabled: true
+      # Sets BAO_RAFT_NODE_ID from metadata.name, so retry_join addresses and
+      # raft IDs cannot drift apart.
+      setNodeId: true
+      config: |
+        ui = true
+        disable_mlock = true
+        api_addr = "https://openbao-active.openbao.svc:8200"
+        # cluster_addr is deliberately absent: OpenBao does not expand
+        # $(HOSTNAME) in HCL, but the chart exports BAO_CLUSTER_ADDR as
+        # https://$(HOSTNAME).openbao-internal:8201, which Kubernetes expands
+        # per pod.
+
+        listener "tcp" {
+          address = "[::]:8200"
+          cluster_address = "[::]:8201"
+          tls_disable = false
+          tls_cert_file = "/openbao/tls/tls.crt"
+          tls_key_file = "/openbao/tls/tls.key"
+          # Optional client certificates are verified against the platform CA;
+          # requester-and-verify stays off, so ordinary API clients need no cert.
+          tls_client_ca_file = "/openbao/tls/ca.crt"
+          tls_min_version = "tls12"
+          # cert-manager renews openbao-server-tls in place; pick the new file
+          # up without a restart.
+          tls_auto_reload = true
+          telemetry {
+            unauthenticated_metrics_access = true
+          }
+        }
+
+        # The per-pod DNS names are in the server certificate, so raft verifies
+        # peers against the same CA rather than skipping TLS.
+        storage "raft" {
+          path = "/openbao/data"
+          retry_join {
+            leader_api_addr    = "https://openbao-0.openbao-internal.openbao.svc:8200"
+            leader_ca_cert_file = "/openbao/tls/ca.crt"
+          }
+          retry_join {
+            leader_api_addr    = "https://openbao-1.openbao-internal.openbao.svc:8200"
+            leader_ca_cert_file = "/openbao/tls/ca.crt"
+          }
+          retry_join {
+            leader_api_addr    = "https://openbao-2.openbao-internal.openbao.svc:8200"
+            leader_ca_cert_file = "/openbao/tls/ca.crt"
+          }
+        }
+
+        # Static auto-unseal from the agenix file on the node. Rotation is
+        # n-1 -> n: set previous_key_id/previous_key to the old pair, then bump
+        # current_key_id to seal-v2 and swap the file.
+        seal "static" {
+          current_key_id = "seal-v1"
+          current_key = "file:///openbao/seal/unseal-v1"
+        }
+
+        service_registration "kubernetes" {}
+
+        telemetry {
+          prometheus_retention_time = "60s"
+          disable_hostname = true
+        }
+    disruptionBudget:
+      enabled: true
+      maxUnavailable: 1
+  configAnnotation: true
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+
+  dataStorage:
+    enabled: true
+    size: 10Gi
+    # The cluster's only storage class. A PVC is tied to the node that first
+    # bound it, so a replaced node must be reinstalled, not rescheduled.
+    storageClass: local-path
+    accessMode: ReadWriteOnce
+    annotations:
+      # Deleting the Application must not delete raft data.
+      argocd.argoproj.io/sync-options: Prune=false,Delete=false
+  auditStorage:
+    enabled: false
+
+  # The home node is one of the three voters: opt in through the namespace label
+  # plus this toleration.
+  nodeSelector: {}
+  tolerations:
+    - key: 2143.me/home
+      operator: Exists
+      effect: NoSchedule
+
+  # Exactly one voter per node. local-path PVCs already pin pods, but required
+  # anti-affinity makes the intent explicit and keeps the scheduler honest.
+  affinity: |
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: openbao
+              app.kubernetes.io/instance: openbao
+              component: server
+          topologyKey: kubernetes.io/hostname
+
+  resources:
+    requests:
+      cpu: 250m
+      memory: 1Gi
+    limits:
+      memory: 2Gi
+
+  readinessProbe:
+    enabled: true
+    path: /v1/sys/health?standbyok=true
+    port: 8200
+  livenessProbe:
+    enabled: false
+  terminationGracePeriodSeconds: 60
+
+  serviceAccount:
+    create: true
+    name: openbao
+    createSecret: false
+    serviceDiscovery:
+      enabled: true
+  authDelegator:
+    enabled: true
+
+  ingress:
+    enabled: false
+  networkPolicy:
+    enabled: false
+
+  volumes:
+    # A Directory (not DirectoryOrCreate): a missing directory means the agenix
+    # module did not run, and the pod should fail loudly instead of starting
+    # with an empty seal path.
+    - name: openbao-seal
+      hostPath:
+        path: /run/openbao-seal
+        type: Directory
+    - name: openbao-server-tls
+      secret:
+        secretName: openbao-server-tls
+        defaultMode: 0440
+  volumeMounts:
+    - name: openbao-seal
+      mountPath: /openbao/seal
+      readOnly: true
+    - name: openbao-server-tls
+      mountPath: /openbao/tls
+      readOnly: true
+
+  statefulSet:
+    securityContext:
+      pod:
+        runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 1000
+        fsGroup: 1000
+        # GID of the agenix-owned seal file (root:openbao-seal 0440). The
+        # container user gets read access without widening the file mode.
+        supplementalGroups:
+          - 64100
+        seccompProfile:
+          type: RuntimeDefault
+      container:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop:
+            - ALL
+
+extraObjects:
+  # --- Internal TLS chain -------------------------------------------------
+  # ClusterIssuer `selfsigned` (platform/cluster-issuers) -> CA ->
+  # namespaced Issuer -> server certificate. The CA is 10 years because every
+  # consumer (ESO stores in each namespace, the gateway's ServersTransport)
+  # trusts this one root; rotation is a planned, multi-step operation, documented
+  # in docs/openbao.md.
+  - apiVersion: cert-manager.io/v1
+    kind: Certificate
+    metadata:
+      name: openbao-ca
+      namespace: openbao
+    spec:
+      isCA: true
+      commonName: openbao-ca
+      secretName: openbao-ca
+      duration: 87600h
+      issuerRef:
+        name: selfsigned
+        kind: ClusterIssuer
+      privateKey:
+        algorithm: ECDSA
+        size: 256
+        # Renewal keeps the same public key, so a renewed CA certificate still
+        # validates leaves that were signed before the renewal.
+        rotationPolicy: Never
+  - apiVersion: cert-manager.io/v1
+    kind: Issuer
+    metadata:
+      name: openbao-ca
+      namespace: openbao
+    spec:
+      ca:
+        secretName: openbao-ca
+  - apiVersion: cert-manager.io/v1
+    kind: Certificate
+    metadata:
+      name: openbao-server
+      namespace: openbao
+    spec:
+      secretName: openbao-server-tls
+      commonName: openbao-server
+      duration: 8760h
+      renewBefore: 720h
+      dnsNames:
+        - openbao
+        - openbao.openbao
+        - openbao.openbao.svc
+        - openbao-active
+        - openbao-active.openbao
+        - openbao-active.openbao.svc
+        - openbao-internal
+        - openbao-internal.openbao
+        - openbao-internal.openbao.svc
+        - openbao-0.openbao-internal.openbao.svc
+        - openbao-1.openbao-internal.openbao.svc
+        - openbao-2.openbao-internal.openbao.svc
+        - localhost
+      ipAddresses:
+        - 127.0.0.1
+      issuerRef:
+        name: openbao-ca
+        kind: Issuer
+      privateKey:
+        algorithm: ECDSA
+        size: 256
+        rotationPolicy: Always

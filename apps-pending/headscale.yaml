@@ -1,0 +1,38 @@
+# PENDING, not synced by root: the cloud tailnet control plane.
+#
+# Headscale cannot start without the Pocket ID client secret
+# (platform/headscale/oidc) and has no value before the kube API is reachable
+# over the tailnet (A9). The CA ConfigMap also ships as a placeholder until
+# OpenBao has issued its CA. Manual sync policy on purpose.
+#
+# Enable steps: docs/enable-later.md.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: headscale
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  project: platform
+  source:
+    repoURL: https://github.com/2143-Labs/cloud-argo.git
+    targetRevision: main
+    path: platform/headscale
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: headscale
+  # Gateway API defaulting: parentRefs gain group/kind and backendRefs gain
+  # weight, none of which the manifests declare. Everything else stays
+  # authoritative.
+  ignoreDifferences:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      jqPathExpressions:
+        - .spec.parentRefs[].group
+        - .spec.parentRefs[].kind
+        - .spec.rules[].backendRefs[].weight
+  syncPolicy:
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true

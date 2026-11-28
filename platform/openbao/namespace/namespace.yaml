@@ -1,0 +1,15 @@
+# Namespace openbao. Created as a manifest, not by CreateNamespace, because it
+# must carry 2143.me/home-allowed=true: the VAP `home-opt-in` rejects any pod
+# that tolerates the plat-home taint unless its namespace opts in, and one of
+# the three raft voters is meant to live there. The label is platform-owned and
+# must never appear on a tenant namespace.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: openbao
+  annotations:
+    # Deleting the Application must not delete the namespace (and with it the
+    # raft PVCs). Removing OpenBao is a deliberate, separate operation.
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+  labels:
+    2143.me/home-allowed: "true"

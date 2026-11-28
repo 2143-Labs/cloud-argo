@@ -1,0 +1,35 @@
+# net.cloud.2143.me. A dedicated Gateway for the same reason as argocd-sso:
+# the `platform` Gateway is owned by the platform-gateway Application, and two
+# Applications must not manage one object.
+#
+# Traefik serving several Gateways on entrypoint 9443 is assumed (listeners
+# differ by hostname). Verified when enabling; docs/enable-later.md.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: headscale
+  namespace: traefik
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-http01
+spec:
+  gatewayClassName: traefik
+  listeners:
+    - name: net-https
+      protocol: HTTPS
+      port: 9443
+      hostname: net.cloud.2143.me
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: net-cloud-2143-me-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values:
+                  - headscale

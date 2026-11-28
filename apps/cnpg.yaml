@@ -1,0 +1,38 @@
+# CloudNativePG operator 0.29.2, cluster-wide.
+#
+# clusterWide is required for tenant-owned Cluster resources: the operator must
+# reconcile databases in namespaces it does not live in, and a namespaced
+# install would only watch cnpg-system. WATCH_NAMESPACE is left empty by the
+# chart when clusterWide is true.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cnpg
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  project: platform
+  sources:
+    - repoURL: https://cloudnative-pg.github.io/charts
+      chart: cloudnative-pg
+      targetRevision: 0.29.2
+      helm:
+        releaseName: cnpg
+        valueFiles:
+          - $values/platform/cnpg/values.yaml
+    - repoURL: https://github.com/2143-Labs/cloud-argo.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: cnpg-system
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true

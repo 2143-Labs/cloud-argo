@@ -1,0 +1,92 @@
+# headscale 0.29.7, one replica. Recreate, not RollingUpdate: sqlite is a single
+# writer and two pods must never mount the same PVC.
+#
+# The ConfigMap is not watched: there is no reloader in this cluster and the
+# image is distroless (no shell, no SIGHUP helper). Bump 2143.me/config-revision
+# whenever configmap.yaml changes; the annotation change rolls the pod.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: headscale
+  namespace: headscale
+  labels:
+    app.kubernetes.io/name: headscale
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: headscale
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: headscale
+      annotations:
+        2143.me/config-revision: "1"
+    spec:
+      # Cloud nodes only; the home node taint already excludes it.
+      nodeSelector:
+        kubernetes.io/os: linux
+        2143.me/site: cloud
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: headscale
+          image: docker.io/headscale/headscale:0.29.7
+          imagePullPolicy: IfNotPresent
+          command:
+            - headscale
+            - serve
+          envFrom:
+            # HEADSCALE_OIDC_CLIENT_SECRET, filled by ExternalSecret from
+            # platform/headscale/oidc.
+            - secretRef:
+                name: headscale-oidc
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: metrics
+              containerPort: 9090
+          readinessProbe:
+            exec:
+              command: ["headscale", "health"]
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            exec:
+              command: ["headscale", "health"]
+            initialDelaySeconds: 15
+            periodSeconds: 30
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: config
+              mountPath: /etc/headscale
+              readOnly: true
+            - name: data
+              mountPath: /var/lib/headscale
+            - name: run
+              mountPath: /var/run/headscale
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+      volumes:
+        - name: config
+          configMap:
+            name: headscale-config
+        - name: data
+          persistentVolumeClaim:
+            claimName: headscale-data
+        - name: run
+          emptyDir:
+            medium: Memory

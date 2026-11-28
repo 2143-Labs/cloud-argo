@@ -1,0 +1,104 @@
+# Hourly raft snapshot of the OpenBao cluster to Backblaze B2.
+#
+# This is the upstream openbao-snapshot-agent image and its `bao-snapshot.sh`
+# entrypoint, which expects the env-var contract below and does one snapshot per
+# run (hence CronJob, not a Deployment). The image contains the `bao` CLI and
+# s3cmd.
+#
+# Why the S3_BUCKET value looks odd: the script passes it to s3cmd as
+# `--host-bucket`, and Backblaze's S3 endpoint is path-style-hostile, so the
+# bucket host template is `%(bucket)s.<endpoint>`. S3_HOST is the plain
+# endpoint.
+#
+# The snapshot credentials are a separate B2 key from the unseal key: a leak of
+# the former exposes old raft data, a leak of the latter unseals the live
+# server.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: openbao-snapshot
+  namespace: openbao
+spec:
+  schedule: "15 * * * *"
+  # One snapshot at a time; a stuck upload must never overlap the next run.
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: openbao-snapshot
+        spec:
+          restartPolicy: OnFailure
+          serviceAccountName: openbao-snapshot
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 100
+            runAsGroup: 1000
+            fsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: bao-snapshot
+              image: ghcr.io/openbao/openbao-snapshot-agent:0.4.4
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+              env:
+                - name: BAO_ADDR
+                  value: https://openbao-active.openbao.svc:8200
+                # Validate the server cert against the platform CA; the SAN
+                # covers openbao-active.openbao.svc.
+                - name: BAO_CACERT
+                  value: /openbao/tls/ca.crt
+                - name: BAO_AUTH_PATH
+                  value: kubernetes
+                - name: BAO_ROLE
+                  value: openbao-snapshot
+                - name: S3_HOST
+                  value: s3.us-east-005.backblazeb2.com
+                - name: S3_BUCKET
+                  value: "%(bucket)s.s3.us-east-005.backblazeb2.com"
+                - name: S3_URI
+                  value: s3://2143-labs-cloud-backups/openbao/
+                # 30 days of hourly snapshots; the agent prunes older objects.
+                - name: S3_EXPIRE_DAYS
+                  value: "30"
+                - name: AWS_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: b2-snapshots
+                      key: AWS_ACCESS_KEY_ID
+                - name: AWS_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: b2-snapshots
+                      key: AWS_SECRET_ACCESS_KEY
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+                  ephemeral-storage: 128Mi
+                limits:
+                  memory: 256Mi
+                  ephemeral-storage: 2Gi
+              volumeMounts:
+                - name: snapshot-dir
+                  mountPath: /bao-snapshots
+                - name: openbao-ca
+                  mountPath: /openbao/tls
+                  readOnly: true
+          volumes:
+            - name: snapshot-dir
+              emptyDir: {}
+            - name: openbao-ca
+              secret:
+                secretName: openbao-ca
+                defaultMode: 0440

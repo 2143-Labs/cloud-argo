@@ -1,0 +1,27 @@
+# All headscale HTTP traffic (control protocol, OIDC callback, /health) on one
+# hostname. The backend port carries appProtocol kubernetes.io/h2c, so Traefik
+# forwards HTTP/2 to the pod; tailscale clients require it for the control
+# protocol, and Traefik handles the WebSocket upgrade itself.
+#
+# No request-size or timeout tuning: the control connection is long-lived and
+# Traefik's defaults keep it open.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: headscale
+  namespace: headscale
+spec:
+  parentRefs:
+    - name: headscale
+      namespace: traefik
+      sectionName: net-https
+  hostnames:
+    - net.cloud.2143.me
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: headscale
+          port: 8080

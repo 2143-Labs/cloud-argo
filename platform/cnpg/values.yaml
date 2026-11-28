@@ -1,0 +1,20 @@
+# CloudNativePG operator 0.29.2, cloud nodes only.
+#
+# clusterWide: reconcile Cluster resources in every namespace (tenant
+# databases), not only cnpg-system.
+config:
+  clusterWide: true
+
+# The operator must not run on plat-home. The taint already blocks it; the
+# selector makes the placement explicit and keeps the control plane on cloud
+# nodes with the rest of the platform controllers.
+nodeSelector:
+  kubernetes.io/os: linux
+  2143.me/site: cloud
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    memory: 512Mi

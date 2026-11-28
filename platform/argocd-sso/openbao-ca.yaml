@@ -1,0 +1,19 @@
+# Public CA certificate for the OpenBao internal TLS chain, in the namespace
+# that consumes it (ESO's caProvider is namespace-local).
+#
+# Committed on purpose: a CA certificate carries no private key, and keeping it
+# in git keeps the trust root auditable. Fill the placeholder from the
+# cert-manager Secret after the first OpenBao sync - see
+# docs/enable-later.md and platform/external-secrets/README.md ("How the CA
+# reaches a namespace"). The store fails closed until then, which is why this
+# ships in apps-pending/.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: openbao-ca
+  namespace: argocd
+data:
+  ca.crt: |
+    -----BEGIN CERTIFICATE-----
+    REPLACE_WITH_OPENBAO_CA_CRT
+    -----END CERTIFICATE-----

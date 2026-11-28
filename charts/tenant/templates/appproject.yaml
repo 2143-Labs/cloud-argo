@@ -1,0 +1,62 @@
+{{- include "tenant.validate" . -}}
+{{- /*
+The tenant's AppProject. It is the contract with Argo CD: which repositories may
+be sources, which namespaces may be destinations, and what the tenant may touch
+once a sync starts.
+
+  * sourceRepos is an exact-match list, no globs.
+  * destinations lists the workload namespaces only. The tenant cannot point an
+    Application at openbao, argocd or another tenant's namespace, and Argo
+    refuses to sync one that tries.
+  * clusterResourceWhitelist is empty: a tenant deploys no cluster-scoped
+    object. The Namespace objects themselves come from the platform-owned
+    tenant chart Application (project platform), not from the tenant.
+  * namespaceResourceBlacklist keeps the guardrails that define the slice
+    (quota, LimitRange, network policy) out of the tenant's reach, so a sync
+    cannot widen them.
+  * sourceNamespaces is the tenant's Argo namespace. Argo CD's
+    apps-in-any-namespace maps Applications there to RBAC objects of the form
+    <project>/<namespace>/<application>, which is why the policy lines carry
+    three segments.
+*/}}
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: {{ .Values.tenant | quote }}
+  namespace: {{ .Values.argo.namespace | quote }}
+  labels:
+    {{- include "tenant.labels" . | nindent 4 }}
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  description: {{ printf "Tenant %s: %s" .Values.tenant .Values.oidcGroup | quote }}
+  sourceRepos:
+    {{- range .Values.repos }}
+    - {{ . | quote }}
+    {{- end }}
+  destinations:
+    {{- range $ns := .Values.namespaces }}
+    - server: https://kubernetes.default.svc
+      namespace: {{ include "tenant.ns" (dict "root" $ "name" $ns) | quote }}
+    {{- end }}
+  sourceNamespaces:
+    - {{ include "tenant.argoNamespace" . | quote }}
+  clusterResourceWhitelist: []
+  namespaceResourceBlacklist:
+    - group: ""
+      kind: ResourceQuota
+    - group: ""
+      kind: LimitRange
+    - group: networking.k8s.io
+      kind: NetworkPolicy
+  roles:
+    - name: admin
+      description: {{ printf "Full control of tenant %s Applications" .Values.tenant | quote }}
+      policies:
+        - {{ printf "p, proj:%s:admin, applications, *, %s/%s/*, allow" .Values.tenant .Values.tenant (include "tenant.argoNamespace" .) | quote }}
+        - {{ printf "p, proj:%s:admin, logs, get, %s/%s/*, allow" .Values.tenant .Values.tenant (include "tenant.argoNamespace" .) | quote }}
+        - {{ printf "p, proj:%s:admin, projects, get, %s, allow" .Values.tenant .Values.tenant | quote }}
+      groups:
+        # Argo CD's own RBAC sees the OIDC groups claim verbatim; only the
+        # kube-apiserver adds the oidc: prefix (see rbac.yaml).
+        - {{ .Values.oidcGroup | quote }}

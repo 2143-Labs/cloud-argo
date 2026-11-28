@@ -1,0 +1,30 @@
+{{- include "tenant.validate" . -}}
+{{- /*
+Container defaults and a per-container ceiling. PSA restricted rejects a
+container without requests and limits, so a friend's first Deployment would
+otherwise fail admission with a message about security context; these values
+make the simple case work. max is what bounds a single container inside the
+namespace quota, so one pod cannot consume the whole namespace's limits.
+*/}}
+{{- range $ns := .Values.namespaces }}
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: tenant-limits
+  namespace: {{ include "tenant.ns" (dict "root" $ "name" $ns) }}
+  labels:
+    {{- include "tenant.labels" $ | nindent 4 }}
+spec:
+  limits:
+    - type: Container
+      default:
+        cpu: {{ $.Values.limitRange.default.cpu | quote }}
+        memory: {{ $.Values.limitRange.default.memory | quote }}
+      defaultRequest:
+        cpu: {{ $.Values.limitRange.defaultRequest.cpu | quote }}
+        memory: {{ $.Values.limitRange.defaultRequest.memory | quote }}
+      max:
+        cpu: {{ $.Values.limitRange.max.cpu | quote }}
+        memory: {{ $.Values.limitRange.max.memory | quote }}
+---
+{{- end }}

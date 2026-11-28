@@ -1,0 +1,31 @@
+# Argo CD's own configuration: argocd-cm (URL, resource exclusions/ignores) and
+# argocd-rbac-cm (SSO policy). Separate from `argocd` (apps/argocd.yaml) so the
+# config can be pruned and self-healed while the control plane cannot.
+#
+# The vendored install.yaml omits both ConfigMaps precisely so this Application
+# is their only owner.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: argocd-config
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  project: platform
+  source:
+    repoURL: https://github.com/2143-Labs/cloud-argo.git
+    targetRevision: main
+    path: platform/argocd
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true

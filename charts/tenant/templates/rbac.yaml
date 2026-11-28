@@ -1,0 +1,67 @@
+{{- include "tenant.validate" . -}}
+{{- /*
+Human access. ClusterRole `edit` in each workload namespace lets the tenant's
+Pocket ID group create anything namespaced, including Secrets - their own, in
+their own namespaces, which is the intended model. It grants nothing
+cluster-scoped, and `edit` has no rights over ResourceQuota or LimitRange
+because those are aggregated-cluster-admin only, so a tenant can neither raise
+its own quota nor widen a LimitRange.
+
+The Argo namespace is different: Applications there are created by the tenant,
+but the policies that govern them (project destinations, source repos,
+gVisor, network policy) are cluster-owned, so the tenant gets Applications and
+nothing else.
+*/}}
+{{- range $ns := .Values.namespaces }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tenant-edit
+  namespace: {{ include "tenant.ns" (dict "root" $ "name" $ns) }}
+  labels:
+    {{- include "tenant.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: edit
+subjects:
+  # The kube-apiserver's structured authentication prefixes the groups claim
+  # with oidc:, so the subject is oidc:<group> even though Pocket ID and Argo
+  # CD see the bare group name.
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: {{ printf "oidc:%s" $.Values.oidcGroup | quote }}
+---
+{{- end }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: tenant-argo-applications
+  namespace: {{ include "tenant.argoNamespace" . }}
+  labels:
+    {{- include "tenant.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["argoproj.io"]
+    resources: ["applications"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # Read-only view of the project the tenant may deploy into, so the CLI can
+  # explain a rejected destination.
+  - apiGroups: ["argoproj.io"]
+    resources: ["appprojects"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tenant-argo-applications
+  namespace: {{ include "tenant.argoNamespace" . }}
+  labels:
+    {{- include "tenant.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tenant-argo-applications
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: {{ printf "oidc:%s" .Values.oidcGroup | quote }}

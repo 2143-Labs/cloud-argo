@@ -1,0 +1,21 @@
+# The internal CA that signed OpenBao's server certificate. ESO validates the
+# server cert against it, and a ConfigMap is the only kind ESO accepts for a
+# namespaced store's caProvider here (a Secret works too, but cert-manager only
+# creates Secrets in the openbao namespace).
+#
+# This is a PUBLIC certificate: it contains no private key. It ships as a
+# placeholder because it does not exist until OpenBao's first sync; before this
+# Application is enabled, replace the body with the output of
+#
+#   kubectl -n openbao get secret openbao-ca -o jsonpath='{.data.ca\.crt}' | base64 -d
+#
+# See docs/enable-later.md. The CA is valid for 10 years and its private key is
+# not rotated on renewal, so this file changes only if the CA is replaced.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: openbao-ca
+  namespace: headscale
+data:
+  ca.crt: |
+    REPLACE_WITH_OPENBAO_CA_CERTIFICATE_BEFORE_ENABLING

@@ -1,0 +1,58 @@
+# ClusterIssuers available to every namespace.
+#
+# The two ACME issuers solve HTTP-01 through the platform Gateway's `http`
+# listener: cert-manager creates a temporary HTTPRoute for each challenge. That
+# is the only path that needs no credential, so it is what bootstraps the
+# platform. The DNS-01 issuer (deSEC webhook) needs a token from OpenBao and
+# ships in apps-pending later.
+#
+# `selfsigned` exists for internal CAs (OpenBao's own CA chain) where no ACME
+# involvement is wanted.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: selfsigned
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-http01
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    email: john@john2143.com
+    privateKeySecretRef:
+      name: letsencrypt-http01-account-key
+    solvers:
+      - http01:
+          gatewayHTTPRoute:
+            parentRefs:
+              - group: gateway.networking.k8s.io
+                kind: Gateway
+                name: platform
+                namespace: traefik
+                sectionName: http
+---
+# Same solver, staging directory: higher rate limits for testing new hosts
+# before switching them to letsencrypt-http01.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-staging-http01
+spec:
+  acme:
+    server: https://acme-staging-v02.api.letsencrypt.org/directory
+    email: john@john2143.com
+    privateKeySecretRef:
+      name: letsencrypt-staging-http01-account-key
+    solvers:
+      - http01:
+          gatewayHTTPRoute:
+            parentRefs:
+              - group: gateway.networking.k8s.io
+                kind: Gateway
+                name: platform
+                namespace: traefik
+                sectionName: http

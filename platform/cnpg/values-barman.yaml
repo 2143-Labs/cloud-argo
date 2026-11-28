@@ -1,0 +1,18 @@
+# Barman Cloud plugin 0.9.0 (CNPG-I object-store plugin), cloud nodes only.
+#
+# The plugin only registers a backup/restore implementation; it holds no state
+# itself. ObjectStore and Backup CRs created by tenants reference Secrets that
+# ESO fills from OpenBao (platform/cnpg-system/...), never from git.
+crds:
+  create: true
+
+nodeSelector:
+  kubernetes.io/os: linux
+  2143.me/site: cloud
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 256Mi

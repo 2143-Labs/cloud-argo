@@ -1,0 +1,22 @@
+# argocd.cloud route. The UI and the CLI's default gRPC-web transport are both
+# plain HTTP/1.1 POSTs, so an ordinary HTTPRoute to argocd-server:80 is enough.
+#
+# Note: the CLI's native gRPC mode (--grpc-web=false) is NOT routed here: it
+# needs an HTTP/2 backend and a matching TLS listener. Keep the default
+# (gRPC-web) or use `argocd --grpc-web`.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: argocd
+  namespace: argocd
+spec:
+  parentRefs:
+    - name: argocd
+      namespace: traefik
+      sectionName: argo-https
+  hostnames:
+    - argo.cloud.2143.me
+  rules:
+    - backendRefs:
+        - name: argocd-server
+          port: 80

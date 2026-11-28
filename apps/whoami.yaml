@@ -1,0 +1,31 @@
+# whoami: the edge smoke test. Serves on whoami.cloud.2143.me through the
+# platform Gateway's HTTPS listener, which is how a new platform component
+# proves cert issuance, routing and PROXY-protocol handling end to end.
+#
+# Last wave that is not a tenant: it needs the Gateway (-7) and the issuer
+# (-5) to exist, and its certificate is issued through them.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: whoami
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+spec:
+  project: platform
+  source:
+    repoURL: https://github.com/2143-Labs/cloud-argo.git
+    targetRevision: main
+    path: platform/whoami
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: whoami
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
