@@ -106,12 +106,16 @@ change in this repository.
 
 Copy the example in `tenants/README.md` to `tenants/<name>.yaml` and set
 `tenant`, `oidcGroup: tenant-<name>`, `repos`, `namespaces`, `hostnames` and the
-quota. Add the DNS record for each hostname first: an `A` record for the exact
-name, or a `*.<name>.cloud.2143.me` wildcard, with both edge addresses
-`2.25.220.79` and `31.132.60.154`, TTL 900. Note the depth: the platform record
-`*.cloud.2143.me` matches only one label, so it covers
-`canary.cloud.2143.me` but not `echo.canary.cloud.2143.me` - that name needs
-`*.canary.cloud.2143.me` or an exact record.
+quota. Hostnames under `cloud.2143.me` need no DNS change: the platform record
+`*.cloud.2143.me` (both edge addresses `2.25.220.79` and `31.132.60.154`)
+answers for any name below it that has no records of its own, at any depth, so
+`echo.canary.cloud.2143.me` resolves through it (RFC 4592 wildcard
+synthesis). Check with `dig +short @ns1.desec.io <hostname>`. Do not add exact
+records under `<name>.cloud` without a reason: once any name below
+`<name>.cloud.2143.me` exists, that name stops being covered by the wildcard,
+and so do its other children. Certificates are the opposite: a TLS wildcard
+covers one label only, which is why each hostname gets its own HTTP-01
+certificate unless `wildcardTLS` is on.
 
 Merge it. The ApplicationSet (`apps/tenants.yaml`) generates
 `tenant-<name>` in project `platform`, wave 5; Argo creates the namespaces,
@@ -210,7 +214,8 @@ would take.
 
 * **Quota change**: edit `tenants/<name>.yaml`, merge. The Application syncs the
   new ResourceQuota.
-* **New hostname**: add the DNS record, then `hostnames`. Expect a new
+* **New hostname**: add it to `hostnames` (DNS is covered by the platform
+  wildcard, see step 2). Expect a new
   Certificate and a new listener; the Gateway annotation
   (`cert-manager.io/cluster-issuer`) is HTTP-01.
 * **Wildcard**: set `wildcardTLS: true` only once `letsencrypt-dns01` exists
