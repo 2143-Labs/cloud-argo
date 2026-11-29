@@ -8,7 +8,9 @@ Secret (HTTP-01). cert-manager's gateway-shim turns each listener with a
 hostname and a missing certificateRef into a Certificate; that needs the
 Gateway-level cluster-issuer annotation below. A wildcard listener needs DNS-01,
 which is why it is gated: with wildcardTLS on, the annotation switches to the
-DNS-01 issuer for every listener on this Gateway.
+DNS-01 issuer for every listener on this Gateway. The shim creates the wildcard
+listener's Certificate as well, so the chart declares none: a second
+Certificate for the same Secret makes the two re-issue against each other.
 
 allowedRoutes is a namespace selector on 2143.me/tenant=<tenant>: only the
 tenant's own namespaces may attach a route to this Gateway, and a route's
@@ -72,28 +74,4 @@ spec:
             matchLabels:
               2143.me/tenant: {{ .Values.tenant | quote }}
     {{- end }}
----
-{{- if .Values.wildcardTLS }}
-{{- /*
-Explicit wildcard Certificate: HTTP-01 cannot validate a wildcard, and
-cert-manager only creates one Certificate per missing listener Secret, so the
-wildcard is declared here against the DNS-01 issuer. Pending until
-letsencrypt-dns01 exists (docs/enable-later.md).
-*/}}
-apiVersion: cert-manager.io/v1
-kind: Certificate
-metadata:
-  name: {{ printf "t-%s-wildcard" .Values.tenant | quote }}
-  namespace: {{ .Values.edge.namespace | quote }}
-  labels:
-    {{- include "tenant.labels" . | nindent 4 }}
-spec:
-  secretName: {{ printf "t-%s-wildcard-tls" .Values.tenant | quote }}
-  dnsNames:
-    - {{ $wildcardHost | quote }}
-  issuerRef:
-    group: cert-manager.io
-    kind: ClusterIssuer
-    name: {{ .Values.edge.dns01Issuer | quote }}
-{{- end }}
 {{- end }}
