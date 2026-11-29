@@ -166,7 +166,7 @@ error and re-queues forever, so enable them in the order below.
    git mv apps-pending/desec-webhook.yaml apps/desec-webhook.yaml
    ```
 
-   Commit, push, then `argocd app sync desec-webhook` (manual policy).
+   Commit, push; root creates the Application and it syncs automatically.
    Expected: Deployment `desec-webhook` Ready on a cloud node
    (`nodeSelector 2143.me/site: cloud`), APIService `v1alpha1.acme.2143.me`
    `Available=True`, Secret `desec-io-dns` with key `token`, SecretStore
