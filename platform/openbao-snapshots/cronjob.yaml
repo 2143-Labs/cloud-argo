@@ -68,6 +68,9 @@ spec:
                   value: "%(bucket)s.s3.us-east-005.backblazeb2.com"
                 - name: S3_URI
                   value: s3://2143-labs-public-argo/openbao/
+                # s3cmd signs for us-east-1 unless told; B2 wants its region.
+                - name: S3CMD_EXTRA_FLAG
+                  value: --region=us-east-005
                 # 30 days of hourly snapshots; the agent prunes older objects.
                 - name: S3_EXPIRE_DAYS
                   value: "30"
@@ -98,7 +101,12 @@ spec:
           volumes:
             - name: snapshot-dir
               emptyDir: {}
+            # ca.crt only: the Secret also holds the CA's private key, which
+            # must never reach this pod.
             - name: openbao-ca
               secret:
                 secretName: openbao-ca
                 defaultMode: 0440
+                items:
+                  - key: ca.crt
+                    path: ca.crt

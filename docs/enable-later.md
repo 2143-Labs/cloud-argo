@@ -416,7 +416,7 @@ exists in OpenBao and the `openbao-snapshot` role has been written by
    git mv apps-pending/openbao-snapshots.yaml apps/openbao-snapshots.yaml
    ```
 
-   Commit, push, `argocd app sync openbao-snapshots`.
+   Commit, push; the Application syncs automatically.
 
 3. Run one job and verify the object:
 
