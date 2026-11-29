@@ -300,8 +300,11 @@ else
   bad "could not create a plain pod as the tenant: $(cat "$WORK/rc.err")"
 fi
 
-restricted_pod "${PROBE}-rc2" "  runtimeClassName: runc" > "$WORK/rc2.yaml"
-expect_denied "pod with runtimeClassName runc is refused" "runtimeClassName" \
+# crun, not runc: the class must exist, or the RuntimeClass admission plugin
+# refuses the pod ("RuntimeClass not found") before the tenant policy runs.
+# k3s registers crun (and the wasm runtimes) on every node; runc has no class.
+restricted_pod "${PROBE}-rc2" "  runtimeClassName: crun" > "$WORK/rc2.yaml"
+expect_denied "pod with runtimeClassName crun is refused" "runtimeClassName" \
   apply -f "$WORK/rc2.yaml"
 
 restricted_pod "${PROBE}-hostnet" "  hostNetwork: true" > "$WORK/hostnet.yaml"
