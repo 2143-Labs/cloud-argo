@@ -357,7 +357,8 @@ revoked (`docs/openbao.md`).
    git mv apps-pending/openbao-route.yaml apps/openbao-route.yaml
    ```
 
-   Commit and push, then `argocd app sync openbao-route` (manual policy).
+   Set `syncPolicy.automated` (prune, selfHeal) like the other platform
+   Applications, then commit and push; root syncs it.
 
 2. Verify:
 
