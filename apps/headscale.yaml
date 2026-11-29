@@ -1,12 +1,9 @@
-# PENDING, not synced by root: the cloud tailnet control plane.
+# The cloud tailnet control plane (headscale at net.cloud.2143.me). Pocket ID
+# login (client cloud-headscale; the secret comes from OpenBao
+# platform/headscale/oidc). Friends reach the kube API only through this
+# tailnet (A9 joins plat-bos/plat-nyc as tag:kube-api).
 #
-# Headscale cannot start without the Pocket ID client secret
-# (platform/headscale/oidc) and has no value before the kube API is reachable
-# over the tailnet (A9). The OIDC client ID and the OpenBao CA are already in
-# platform/headscale/; what remains is the secret in OpenBao. Manual sync policy
-# on purpose.
-#
-# Enable steps: docs/enable-later.md.
+# Details: docs/enable-later.md.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -34,6 +31,9 @@ spec:
         - .spec.parentRefs[].kind
         - .spec.rules[].backendRefs[].weight
   syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
     syncOptions:
       - CreateNamespace=true
       - ServerSideApply=true

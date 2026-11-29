@@ -1,6 +1,7 @@
-# The control protocol needs HTTP/2 to the backend. Traefik picks h2c from the
-# Service port's appProtocol (kubernetes.io/h2c), so the Gateway -> pod hop
-# speaks HTTP/2 instead of downgrading to HTTP/1.1.
+# Plain HTTP/1.1 to the pod on purpose. Tailscale clients open the control
+# channel with `POST /ts2021` and `Upgrade: tailscale-control-protocol`, an
+# HTTP/1.1 upgrade; an h2c backend cannot carry it (headscale reverse-proxy
+# docs). Traefik forwards HTTP/1.1 upgrades of any type.
 apiVersion: v1
 kind: Service
 metadata:
@@ -17,7 +18,6 @@ spec:
       port: 8080
       targetPort: 8080
       protocol: TCP
-      appProtocol: kubernetes.io/h2c
     - name: metrics
       port: 9090
       targetPort: 9090

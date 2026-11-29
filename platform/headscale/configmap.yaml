@@ -75,17 +75,10 @@ data:
           - 2606:4700:4700::1001
       split: {}
       search_domains: []
-      extra_records:
-        # kube.cloud.2143.me resolves to the two tagged nodes' tailnet
-        # addresses. They are assigned by headscale when the nodes join (A9),
-        # so this ships as a placeholder and A9 replaces both values with the
-        # addresses from `headscale nodes list`. One record per address.
-        - name: kube.cloud.2143.me
-          type: A
-          value: REPLACE_IN_A9_WITH_PLAT_BOS_TAILNET_IP
-        - name: kube.cloud.2143.me
-          type: A
-          value: REPLACE_IN_A9_WITH_PLAT_NYC_TAILNET_IP
+      # A9 adds kube.cloud.2143.me here: one A record per tagged node
+      # (plat-bos, plat-nyc), values from `headscale nodes list` once they have
+      # joined. Empty until then, so no client ever receives a bogus record.
+      extra_records: []
 
     unix_socket: /var/run/headscale/headscale.sock
     unix_socket_permission: "0770"
@@ -101,10 +94,13 @@ data:
       # Pocket ID client `cloud-headscale`. The value is public; the secret comes
       # from Secret headscale-oidc (ExternalSecret platform/headscale/oidc).
       client_id: 9e53309a-0389-494d-a8e1-f0cbc1e6801e
+      # `groups` is required: Pocket ID sends the groups claim only for this
+      # scope, and allowed_groups below rejects logins without it.
       scope:
         - openid
         - profile
         - email
+        - groups
       pkce:
         enabled: true
         method: S256
