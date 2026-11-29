@@ -192,7 +192,7 @@ error and re-queues forever, so enable them in the order below.
    git mv apps-pending/cluster-issuers-dns01.yaml apps/cluster-issuers-dns01.yaml
    ```
 
-   Commit, push, `argocd app sync cluster-issuers-dns01`. Both
+   Commit, push; the Application syncs automatically. Both
    `letsencrypt-dns01` and `letsencrypt-staging-dns01` must report
    `Ready=True`:
 
