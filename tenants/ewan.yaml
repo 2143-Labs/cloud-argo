@@ -1,0 +1,40 @@
+# Tenant ewan. Members are the Pocket ID group tenant-ewan-admin; manifests
+# come from 2143-Labs/tenant-ewan. Contract: tenants/README.md.
+tenant: ewan
+oidcGroup: tenant-ewan-admin
+repos:
+  - https://github.com/2143-Labs/tenant-ewan.git
+namespaces: [web]
+quota:
+  cpu: "1"
+  memory: 2Gi
+  limitsCpu: "3"
+  limitsMemory: 3Gi
+  storage: 10Gi
+  pvcs: "4"
+  pods: "15"
+  services: "10"
+  deployments: "15"
+  statefulsets: "5"
+  jobs: "15"
+  cronjobs: "5"
+  configmaps: "40"
+  secrets: "40"
+limitRange:
+  default:
+    cpu: 250m
+    memory: 256Mi
+  defaultRequest:
+    cpu: 50m
+    memory: 64Mi
+  max:
+    cpu: "2"
+    memory: 2Gi
+runtimeClass: gvisor
+homeAllowed: false
+# 250 Mbit/s in and out, per pod (platform/policy/tenant-bandwidth.yaml).
+bandwidth: 250M
+hostnames: []
+# *.ewan.cloud.2143.me (deSEC: explicit wildcard A record, and the cert-manager
+# token may write _acme-challenge.ewan.cloud TXT).
+wildcardTLS: true

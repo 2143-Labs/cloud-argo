@@ -126,13 +126,17 @@ quota, policies, RBAC, AppProject, SecretStores and Gateway.
 Run, as the operator, with an admin token:
 
 ```
-scripts/bao-tenant.sh <name>
+scripts/bao-tenant.sh <name> [<oidcGroup>]
 ```
+
+The admin token can be your own Pocket ID login: sign in at
+`https://bao.cloud.2143.me/ui/` and use **User menu -> Copy token**.
 
 It creates the OpenBao namespace `t-<name>`, the KV v2 mount `kv/`, the
 `kubernetes` auth mount, the `eso` role bound to ServiceAccount `eso` in
-`t-<name>-*` (read-only on `kv/*`), and an OIDC role for the `tenant-<name>`
-group with admin inside that namespace only. It is idempotent.
+`t-<name>-*` (read-only on `kv/*`), and an OIDC role for the tenant's group
+(the second argument, which must equal `oidcGroup` in the tenant file; default
+`tenant-<name>`) with admin inside that namespace only. It is idempotent.
 
 The SecretStores validate OpenBao's internal certificate against the cluster's
 CA. ESO in a namespaced store can only read a CA from its own namespace and the
@@ -218,9 +222,18 @@ would take.
   wildcard, see step 2). Expect a new
   Certificate and a new listener; the Gateway annotation
   (`cert-manager.io/cluster-issuer`) is HTTP-01.
-* **Wildcard**: set `wildcardTLS: true` only once `letsencrypt-dns01` exists
-  (`docs/enable-later.md`). It switches every listener on that Gateway to
-  DNS-01, because a Gateway carries one issuer annotation.
+* **Wildcard**: `wildcardTLS: true` switches every listener on that Gateway to
+  DNS-01, because a Gateway carries one issuer annotation. Two deSEC changes
+  come first:
+  * Let the cert-manager token (`cloud-cert-manager`) write the challenge:
+    `desec add-token-policy --domain 2143.me -t TXT -s _acme-challenge.<name>.cloud --write <token id>`.
+    The token's default policy is no-write, so without this the issuance
+    fails with a 403 from deSEC.
+  * Add an explicit `*.<name>.cloud` A record (both edge addresses, TTL 900).
+    The platform wildcard alone is not enough here: while the challenge TXT
+    record exists, `<name>.cloud.2143.me` becomes an existing (empty) name, and
+    every `x.<name>.cloud.2143.me` stops matching `*.cloud.2143.me` and
+    returns NXDOMAIN until cert-manager cleans up - at every renewal.
 * **Node reinstalled with a new podCIDR**: update `edge.sources` in
   `charts/tenant/values.yaml` (see the comment there) or the edge→pod path
   breaks on the new node while direct intra-tenant traffic keeps working.

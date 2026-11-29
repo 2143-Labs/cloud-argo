@@ -66,15 +66,24 @@ runtimeClass: gvisor
 # network are not rated for untrusted code.
 homeAllowed: false
 
+# Per-pod bandwidth cap, in and out, e.g. "250M" (bits per second, the CNI
+# bandwidth plugin's format). Empty means no cap. The chart labels each workload
+# namespace 2143.me/bandwidth=<value>, and the tenant-bandwidth
+# MutatingAdmissionPolicy in platform/policy/ stamps that value onto every pod
+# as kubernetes.io/ingress-bandwidth and egress-bandwidth, overwriting whatever
+# the pod asked for. It is per pod, not a tenant total: k3s's flannel chain
+# shapes each pod's veth separately.
+bandwidth: ""
+
 # Reviewed custom domains for this tenant, each served over HTTPS with its own
 # HTTP-01 certificate. Add a DNS A record for the name (both cloud edge IPs)
 # before adding it here, and get review: a hostname implies a public route.
 # *.<tenant>.<domain> is granted by wildcardTLS below, not by this list.
 hostnames: []
 
-# Serve *.<tenant>.<domain>. A wildcard certificate needs DNS-01, and the
-# letsencrypt-dns01 ClusterIssuer is pending until the deSEC token exists
-# (docs/enable-later.md), so this is off by default. Turning it on switches the
+# Serve *.<tenant>.<domain>. A wildcard certificate needs DNS-01 and two deSEC
+# changes per tenant (docs/tenancy.md, Day-2 "Wildcard"), so this is off by
+# default. Turning it on switches the
 # Gateway's cert-manager issuer annotation to letsencrypt-dns01 for all of the
 # tenant's listeners.
 wildcardTLS: false

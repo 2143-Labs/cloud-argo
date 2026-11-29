@@ -22,6 +22,10 @@ metadata:
     pod-security.kubernetes.io/audit-version: latest
     pod-security.kubernetes.io/warn: restricted
     pod-security.kubernetes.io/warn-version: latest
+    {{- with $.Values.bandwidth }}
+    # Read by platform/policy/tenant-bandwidth.yaml.
+    2143.me/bandwidth: {{ . | quote }}
+    {{- end }}
   annotations:
     # Informational: the runtime is injected cluster-wide by the
     # tenant-runtimeclass MutatingAdmissionPolicy, not by this chart.

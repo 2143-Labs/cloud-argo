@@ -30,6 +30,9 @@ true, so refuse it rather than silently ignoring it.
 {{- if not .Values.namespaces -}}
 {{- fail "tenant: at least one workload namespace is required" -}}
 {{- end -}}
+{{- if and .Values.bandwidth (not (regexMatch "^[1-9][0-9]*[KMG]$" .Values.bandwidth)) -}}
+{{- fail (printf "tenant: bandwidth %q must look like 250M (a positive integer with K, M or G)" .Values.bandwidth) -}}
+{{- end -}}
 {{- range .Values.namespaces -}}
 {{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" .) -}}
 {{- fail (printf "tenant: namespace %q must be a DNS label" .) -}}
