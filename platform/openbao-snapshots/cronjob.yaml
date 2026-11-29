@@ -67,7 +67,7 @@ spec:
                 - name: S3_BUCKET
                   value: "%(bucket)s.s3.us-east-005.backblazeb2.com"
                 - name: S3_URI
-                  value: s3://2143-labs-cloud-backups/openbao/
+                  value: s3://2143-labs-public-argo/openbao/
                 # 30 days of hourly snapshots; the agent prunes older objects.
                 - name: S3_EXPIRE_DAYS
                   value: "30"
