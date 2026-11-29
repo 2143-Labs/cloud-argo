@@ -1,0 +1,243 @@
+# Cluster layout and rules
+
+This page describes the platform cluster at `cloud.2143.me` and the rules that keep it
+safe to share. The NixOS side of every node lives in the dotfiles repository, under
+`nixos/platform/`; everything that runs inside Kubernetes lives here.
+Tenant procedures are in [tenancy.md](tenancy.md).
+
+## Nodes
+
+There are three k3s servers, each an embedded-etcd voter and a control-plane node. The
+cluster keeps quorum with any one of them down.
+
+|Node|Where|Public address|Mesh (`wg-plat`)|Tailnet|Allocatable|Role|
+|---|---|---|---|---|---|---|
+|`plat-bos`|Hostinger, Boston|`2.25.220.79`|`10.98.1.11`, `fd00:98::11`|`100.64.0.2`|4 CPU, 16 GiB|edge, tenants, `clusterInit` node|
+|`plat-nyc`|Contabo, US East|`31.132.60.154`|`10.98.1.12`, `fd00:98::12`|`100.64.0.1`|6 CPU, 12 GiB|edge, tenants|
+|`plat-home`|VM 150 on the home Proxmox host|none (home LAN `192.168.5.50`)|`10.98.1.13`, `fd00:98::13`|never joins|16 CPU, 16 GiB|platform-only voter|
+
+Node labels and taints are set by the dotfiles module `nixos/platform/k3s.nix`:
+
+- Every node has `2143.me/provider=<hostinger|contabo|bigp>` and `2143.me/site=<cloud|home>`.
+- The two cloud nodes also have `2143.me/edge=true`.
+- `plat-home` has the taint `2143.me/home=true:NoSchedule`.
+
+Kubernetes is k3s `v1.36.6+k3s1`. The NixOS module pins the minor version (`pkgs.k3s_1_36`), so a nixpkgs bump
+cannot move all three voters to a new minor at once.
+
+## Networks
+
+|Network|Range|What uses it|
+|---|---|---|
+|`wg-plat` mesh|`10.98.1.0/24`, `fd00:98::/64`, UDP 51820|etcd, the API, the kubelet and flannel VXLAN (both address families). No cluster port listens on a public interface.|
+|Pods|`10.42.0.0/16`, `fd42:42:42::/56` (one `/24` and one `/64` per node)|flannel VXLAN over `wg-plat`|
+|Services|`10.43.0.0/16`, `fd42:42:43::/112`|`kube-dns` is `10.43.0.10` and `fd42:42:43::a`|
+|Cloud tailnet|`100.64.0.0/10`, `fd7a:115c:a1e0::/48`|headscale at `net.cloud.2143.me`. The only way friends reach the API.|
+
+The cluster has been dual-stack since it was created. k3s cannot change dual-stack or the CIDRs
+afterwards; doing so means rebuilding the cluster.
+
+`plat-home` is behind the home NAT. It dials both cloud nodes over `wg-plat`, with a keepalive
+of 25 s, and the cloud nodes learn its endpoint from that.
+
+### What is open to the internet
+
+|Port|Nodes|Why|
+|---|---|---|
+|TCP 22|all|SSH, key-only, for deploys|
+|TCP 80, 443|`plat-bos`, `plat-nyc`|host nginx, the public edge|
+|UDP 51820|`plat-bos`, `plat-nyc`|`wg-plat`; WireGuard ignores anyone it has no key for|
+|UDP 41641|`plat-bos`, `plat-nyc`|tailscale direct paths|
+
+The API (6443) answers only on `wg-plat`, on `tailscale0`, and on `plat-home`'s LAN address
+for the owner's kubeconfig. The provider panel firewalls are not configured yet; their rules
+must allow the table above.
+
+### The edge, in order
+
+1. Host nginx on the two cloud nodes takes public TCP 80 and 443. It never terminates TLS; it adds a
+   PROXY protocol v2 header and forwards to `127.0.0.1:9080` and `127.0.0.1:9443`. The module is
+   dotfiles `nixos/platform/edge.nix`.
+2. Traefik runs as a hostNetwork DaemonSet on the `2143.me/edge=true` nodes. It binds only to
+   loopback, trusts PROXY headers only from `127.0.0.1`, and has no Service or load balancer.
+3. Routing is Gateway API only:
+   - The Gateway `platform` carries the `:80` listener (ACME HTTP-01 and the HTTPS redirect) and
+     the platform hostnames.
+   - Each tenant has a Gateway `t-<tenant>`.
+   - `argocd`, `openbao` and `headscale` have their own Gateways.
+
+   All of them live in the `traefik` namespace.
+4. cert-manager issues every certificate from Let's Encrypt:
+   - `letsencrypt-http01` for single hostnames;
+   - `letsencrypt-dns01` (deSEC webhook) for wildcards.
+
+   The gateway-shim creates the Certificate for every listener.
+
+### DNS (deSEC, zone `2143.me`, TTL 900)
+
+- `*.cloud.2143.me` has A records for both edges. It answers any name below it that has no records of
+  its own, at any depth.
+- A tenant with `wildcardTLS` also gets its own `*.<tenant>.cloud` A records
+  ([tenancy.md](tenancy.md) explains why).
+- `kube.cloud.2143.me` is not in public DNS. headscale's `extra_records` serve it to tailnet
+  clients as `100.64.0.1`. MagicDNS answers only the first record, so it does not fail over by
+  itself; `platform/headscale/configmap.yaml` describes the manual failover.
+- The deSEC token that cert-manager uses has a default no-write policy, plus one TXT write policy
+  per `_acme-challenge.<name>.cloud`. Add a policy when a wildcard tenant is added, and remove it
+  when the tenant leaves.
+
+## Identity
+
+All logins go through Pocket ID at `au.2143.me`. Client IDs are public; client secrets live in
+OpenBao, or in OpenBao's own auth config.
+
+|Client|Used by|Type|
+|---|---|---|
+|`cloud-kube` (`098b557c-c4f5-4c7d-89af-cf97ef653114`)|kube-apiserver structured authentication, and every kubeconfig handed out|public, PKCE, redirect `http://localhost:8000`|
+|`cloud-argocd` (`b3a1409e-f402-4de7-8f9a-2afd73b5c491`)|Argo CD SSO at `argo.cloud.2143.me`|confidential|
+|`cloud-openbao` (`7ed0ae9d-184b-4f8d-9297-95bfd63bd744`)|OpenBao OIDC, root and tenant namespaces|confidential|
+|`cloud-headscale` (`9e53309a-0389-494d-a8e1-f0cbc1e6801e`)|headscale login|confidential|
+
+The API server maps `preferred_username` and `groups`, both with the prefix `oidc:`. Groups are:
+
+|Pocket ID group|Grants|
+|---|---|
+|`platform-admins`|`cluster-admin` (`platform/rbac/platform-admins.yaml`), Argo `role:admin`, OpenBao `platform-admin`, full tailnet|
+|`tenant-<tenant>-admin`|`edit` in `t-<tenant>-*`, Applications in `t-<tenant>-argo`, the tenant's Argo project and OpenBao namespace, and only `tag:kube-api:6443` on the tailnet|
+
+Break-glass access is the k3s client-certificate kubeconfig (`platform-admin`), which works without
+Pocket ID.
+
+## What runs where
+
+Argo CD syncs `apps/` from the `root` Application. Waves run in order:
+
+|Wave|Applications|
+|---|---|
+|-30|`root`|
+|-20|`argocd` (self-managed; prune and selfHeal off)|
+|-10, -9|`gateway-api-crds`, `traefik-crds`|
+|-8|`cert-manager`|
+|-7|`traefik`, `platform-gateway`|
+|-6|`policy`, `platform-rbac`|
+|-5|`cluster-issuers` (selfsigned, HTTP-01)|
+|-4|`openbao`|
+|-3|`external-secrets`|
+|-2, -1|`cnpg`, `cnpg-barman-plugin`|
+|0|`argocd-sso`, `openbao-route`|
+|1|`desec-webhook`, `headscale`, `openbao-snapshots`|
+|2|`cluster-issuers-dns01`|
+|5|`whoami`, `tenants` (ApplicationSet: one `tenant-<name>` per `tenants/*.yaml`)|
+
+Only namespaces labelled `2143.me/home-allowed=true` may tolerate the home taint. OpenBao is one: it
+runs a raft voter on every node, `plat-home` included. Everything else runs on the cloud nodes.
+
+## Storage
+
+- The only StorageClass is `local-path`, the k3s default. That was a deliberate choice: there is no
+  Longhorn and no replicated block storage.
+- A PersistentVolume lives on one node's disk. It is pinned to that node, unavailable while the
+  node is down, and lost with the node.
+- Durability comes from the application:
+  - Databases use CloudNativePG with replicas on both cloud nodes, plus object-store backups.
+  - Other state should be rebuildable or backed up by the tenant.
+- Tenants get `requests.storage` and a PVC count through their quota. Tell every tenant about
+  local-path when they are onboarded; their repo README states it.
+
+## Secrets
+
+- No secret is ever committed here. The OpenBao CA certificate is public and is committed on
+  purpose.
+- OpenBao is the cluster's store; External Secrets reads it. Platform paths follow
+  `platform/<namespace>/<name>`. Each tenant has an OpenBao namespace `t-<tenant>` with KV `kv/`
+  ([openbao.md](openbao.md)).
+- Host secrets are agenix files in the dotfiles repository, decrypted with each node's SSH host
+  key. They cover the k3s token, the etcd S3 key, the OpenBao static seal key and the tailnet
+  pre-auth key.
+  - Only the owner creates or commits `.age` files.
+  - Reinstalling a node changes its host key, so its recipients must be re-encrypted.
+- The OpenBao seal key exists only as a file on each node (`/run/openbao-seal/`). It is never a
+  Kubernetes Secret and never appears in an etcd snapshot.
+
+## Backups
+
+|What|Where|Schedule and retention|
+|---|---|---|
+|etcd (all Kubernetes state)|B2 `2143-labs-public-argo/etcd/`, plus local copies on each node|00:00 and 12:00, 28 kept (two weeks)|
+|OpenBao raft|B2 `2143-labs-public-argo/openbao/`|hourly at :15, 30 days|
+|CNPG databases|ObjectStore through the Barman plugin|per cluster; no platform database exists yet|
+|Tenant PVCs|none|the tenant's responsibility|
+
+## Capacity
+
+- Tenant pods run only on `plat-bos` and `plat-nyc`: 10 CPU and 28 GiB allocatable in total.
+- Platform pods request about 1.2 CPU of that.
+- Each tenant's quota `requests.cpu` is a reservation ceiling, not usage.
+- Before adding a tenant or raising a quota, compare the sum of tenant `requests.cpu` and
+  `requests.memory` with what is unrequested on the two cloud nodes:
+
+```bash
+kubectl --context platform-admin get resourcequota -A \
+  -o custom-columns=NS:.metadata.namespace,CPU:.spec.hard.requests\\.cpu,MEM:.spec.hard.requests\\.memory
+kubectl --context platform-admin describe node plat-bos plat-nyc | grep -A5 'Allocated resources'
+```
+
+Snapshot on 2026-11-29:
+
+|Tenant|CPU requests|Memory requests|
+|---|---|---|
+|canary (test)|2|4 GiB|
+|timestone|6|8 GiB|
+|ewan|1|2 GiB|
+
+That is 9 CPU of quota against about 8.8 CPU unrequested, so the cluster is already overcommitted
+at the quota level. With one cloud node down, the survivor cannot hold every tenant. Size new
+quotas from this; a 4-CPU node cannot hold a pod larger than 4 CPU.
+
+## Rules
+
+These are invariants. Breaking one needs a written reason in the change that does it.
+
+1. **Git is the deploy.** A merge to `main` here, or to `master` in dotfiles, changes the cluster.
+   The only imperative actions are:
+   - the Argo bootstrap ([bootstrap.md](bootstrap.md));
+   - refresh annotations and pod deletes;
+   - the OpenBao scripts, run inside the pod by the owner;
+   - headscale CLI reads and device cleanup;
+   - the steps [tenancy.md](tenancy.md) names.
+2. **Tenants never run on `plat-home`.** It sits on the home LAN.
+   - The taint, the `home-opt-in` policy and `tenant-no-home-label` keep tenants off it.
+   - A tenant file with `homeAllowed: true` fails to render.
+3. **`plat-home` never joins the tailnet**, and its WAN address is never published. Tailnet peers
+   exchange endpoints, so a friend's client would learn the home address.
+4. **Every tenant pod runs under gVisor and PSA `restricted`.** Tenants get no cluster-scoped
+   rights and cannot change their own quota or LimitRange.
+5. **The API is reachable only over the tailnet**, plus the home LAN for the owner, and only with
+   Pocket ID or the break-glass certificate.
+6. **Secrets stay out of git.** They are read from OpenBao by External Secrets. Never pipe a secret
+   through `bao kv put key=-`, because it keeps the trailing newline; use
+   `scripts/bao-seed-platform.sh`.
+7. **One owner per object.** No two Applications manage the same object. The gateway-shim owns
+   listener Certificates, so charts declare none.
+8. **Hosts:**
+   - Deploy NixOS changes with the dead-man `deploy_host` procedure, in the order
+     `plat-nyc` → `plat-home` → `plat-bos`. `plat-bos` goes last because it is the hardest to
+     recover if SSH is lost.
+   - Never change a node's NIC unit as a side effect.
+   - Never move k3s to a new minor version without a planned upgrade.
+9. **Storage is local-path.** Design for losing a node's volumes.
+10. **DNS changes are deliberate.** deSEC rate-limits writes, and TTL is 900. Do not add exact
+    records under `<tenant>.cloud` without a reason: they stop the platform wildcard from covering
+    that subtree.
+
+## Where things live
+
+|Piece|Location|
+|---|---|
+|Node definitions, WireGuard, k3s flags, edge nginx, gVisor, API OIDC, tailnet client, seal key|dotfiles `nixos/platform/` (`nodes.nix` holds every per-node fact)|
+|Home VM 150|`bigp-tofu/platform`|
+|Everything in Kubernetes|this repository: `apps/`, `platform/`, `charts/tenant/`, `tenants/`|
+|OpenBao procedures|[openbao.md](openbao.md)|
+|Tenant procedures|[tenancy.md](tenancy.md)|
+|Component bring-up record and rollbacks|[enable-later.md](enable-later.md)|
+|Pinned versions|[versions.md](versions.md)|

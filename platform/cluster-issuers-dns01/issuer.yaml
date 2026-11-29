@@ -29,7 +29,7 @@ spec:
       - dns01:
           webhook:
             # Must equal groupName in the webhook's values
-            # (apps-pending/desec-webhook.yaml) and in its APIService name.
+            # (apps/desec-webhook.yaml) and in its APIService name.
             groupName: acme.2143.me
             solverName: desec
             config:

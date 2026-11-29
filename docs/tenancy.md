@@ -1,286 +1,434 @@
 # Tenancy
 
-The platform is operated by one team; friends get a slice that is isolated by
-four independent mechanisms, so a mistake in one does not remove the floor under
-the others:
+Friends get a slice of the platform cluster. This page is the operator's guide: what a slice is,
+how to onboard a friend, how to change a slice, and how to remove one. The cluster itself and its
+invariants are in [cluster.md](cluster.md).
+
+Several independent mechanisms isolate a slice, so a mistake in one does not remove the floor
+under the others:
 
 |Layer|Mechanism|Where|
 |---|---|---|
-|Kernel|gVisor (`runtimeClassName: gvisor`) on every tenant pod|`platform/policy/tenant-runtimeclass.yaml` (mutation) and `tenant-runtimeclass-required.yaml` (refusal)|
-|Pod spec|Pod Security Admission `restricted` at `latest`, plus a policy that refuses node access and non-ClusterIP Services even if the namespace label is lost|`charts/tenant/templates/namespaces.yaml`, `platform/policy/tenant-no-host*.yaml`|
-|Network|default-deny in both directions per workload namespace; DNS, intra-tenant and internet egress only|`charts/tenant/templates/networkpolicy.yaml`|
-|Quota / API|ResourceQuota + LimitRange per namespace; RBAC by OIDC group; Argo CD AppProject per tenant|`charts/tenant/templates/{resourcequota,limitrange,rbac,appproject}.yaml`|
+|Kernel|gVisor (`runtimeClassName: gvisor`) on every tenant pod|`platform/policy/tenant-runtimeclass.yaml` sets it; `tenant-runtimeclass-required.yaml` refuses anything else|
+|Pod spec|Pod Security Admission `restricted` at `latest`, plus a policy that refuses node access and non-ClusterIP Services even if the namespace label is lost|`charts/tenant/templates/namespaces.yaml`, `platform/policy/tenant-no-host.yaml`|
+|Network|default-deny in both directions for each workload namespace; only DNS, intra-tenant and internet egress are allowed|`charts/tenant/templates/networkpolicy.yaml`|
+|Quota and API|ResourceQuota and LimitRange per namespace, RBAC by OIDC group, one Argo CD AppProject per tenant|`charts/tenant/templates/{resourcequota,limitrange,rbac,appproject}.yaml`|
+|Bandwidth (optional)|per-pod ingress and egress cap|`platform/policy/tenant-bandwidth.yaml`|
+|Tailnet|headscale ACL: a tenant group reaches `tag:kube-api:6443` and nothing else|`platform/headscale/configmap.yaml`|
 
-The home node is out of reach by construction: it is tainted
-`2143.me/home=true:NoSchedule`, `home-opt-in` refuses any pod that tolerates it
-outside a namespace labelled `2143.me/home-allowed=true`, and
-`tenant-no-home-label` refuses that label on any namespace carrying
-`2143.me/tenant`. `homeAllowed: true` in a tenant file fails the render.
+Tenants never run on the home node:
+
+- `plat-home` is tainted `2143.me/home=true:NoSchedule`.
+- `home-opt-in` refuses any pod that tolerates the taint unless its namespace is labelled
+  `2143.me/home-allowed=true`.
+- `tenant-no-home-label` refuses that label on any namespace carrying `2143.me/tenant`.
+- A tenant file with `homeAllowed: true` fails to render.
+
+Hardening of the tenant boundary is still in progress and tracked on the operator board. Until
+those items are closed, treat a tenant as a trusted friend, not as an untrusted stranger.
+
+## Naming
+
+|Thing|Name|
+|---|---|
+|Tenant|`<t>`, a DNS label of at most 40 characters|
+|Tenant file|`tenants/<t>.yaml`|
+|Pocket ID group|`tenant-<t>-admin` (the test tenant `canary` uses the older `tenant-canary`)|
+|Kubernetes RBAC subject|`oidc:tenant-<t>-admin`|
+|Workload namespaces|`t-<t>-<ns>`, one per entry in `namespaces`|
+|Argo namespace and project|`t-<t>-argo`, AppProject `<t>`|
+|Generated platform Application|`tenant-<t>`, in `argocd`|
+|Gateway|`t-<t>`, in `traefik`|
+|Wildcard host|`*.<t>.cloud.2143.me`; its Certificate and Secret are both named `t-<t>-wildcard-tls`|
+|OpenBao namespace|`t-<t>` (KV `kv/`, role `eso` for ESO, role `tenant` for people)|
+|headscale ACL group|`group:tenant-<t>`|
+|Git repository|`https://github.com/2143-Labs/tenant-<t>.git`|
 
 ## What a tenant gets
 
-Namespace layout, for `tenants/alice.yaml` with `namespaces: [web, cron]`:
+For `tenants/alice.yaml` with `namespaces: [web, cron]`:
 
 ```
-t-alice-web     workload      quota, LimitRange, network policy, RBAC, SecretStore
-t-alice-cron    workload      same
-t-alice-argo    Argo only     Application objects; Role for applications.argoproj.io
+t-alice-web     workload   quota, LimitRange, network policy, RBAC, SecretStore
+t-alice-cron    workload   same
+t-alice-argo    Argo only  Application objects; Role for applications.argoproj.io
 ```
 
-* `edit` in each workload namespace, bound to the OIDC group `oidc:tenant-alice`.
-  That includes reading and writing Secrets **in their own namespaces** - they
-  are the tenant's secrets - and nothing cluster-scoped.
-* Their own Argo CD AppProject `alice`, which may deploy from the repos listed
-  in their file into their workload namespaces only.
-* One `Gateway` named `t-alice` in the `traefik` namespace with one HTTPS
-  listener per reviewed hostname (and `*.alice.cloud.2143.me` once
-  `wildcardTLS` is on). Routes in their namespaces attach through the
-  `2143.me/tenant=alice` selector.
-* A namespaced `SecretStore` named `openbao` and a ServiceAccount `eso` in each
-  workload namespace, reading the OpenBao namespace `t-alice` (KV v2 `kv/`).
+- **Workload namespaces:**
+  - The ClusterRole `edit` in each one, bound to `oidc:<oidcGroup>`. That includes reading and
+    writing Secrets **in their own namespaces**, which are the tenant's own secrets, and nothing
+    cluster-scoped.
+  - `edit` does not cover Gateway API or CloudNativePG objects. HTTPRoutes and CNPG `Cluster`s
+    therefore reach the cluster through the tenant's Argo Applications, not plain `kubectl`.
+- **Argo:**
+  - Their own AppProject `<t>`, which may deploy only from the repositories listed in their file
+    and only into their workload namespaces.
+  - Applications live in `t-<t>-argo`.
+- **Ingress:** one Gateway `t-<t>` with one HTTPS listener per reviewed hostname, plus
+  `*.<t>.cloud.2143.me` when `wildcardTLS` is on. Routes in their namespaces attach through the
+  `2143.me/tenant=<t>` selector.
+- **Secrets:** a namespaced SecretStore `openbao` and a ServiceAccount `eso` in each workload
+  namespace, reading the OpenBao namespace `t-<t>` (KV v2 `kv/`).
+- **Storage:** `local-path` only, within their quota. A volume lives on one node and is lost with
+  it ([cluster.md](cluster.md#storage)).
 
 ## What a tenant cannot do
 
-* Reach the API server, OpenBao, a node address, or another tenant from a pod.
-* Pick its runtime class, run a node-level pod (hostNetwork/hostPID/hostIPC/
-  hostPath), or publish a NodePort/LoadBalancer/ExternalName Service.
-* Raise its quota, widen its LimitRange or edit its network policy: `edit`
-  grants only get/list/watch on the first two, and the AppProject blacklists all
-  three.
-* Create namespaces, label them for the home node, or read anything in
-  `argocd`, `openbao`, `traefik`, the platform namespaces or another tenant.
-* Use the cluster's `local-path` storage beyond `requests.storage` and
-  `persistentvolumeclaims` (both in the quota).
-
-## The edge, and the one unverified detail
-
-Traefik runs as a hostNetwork DaemonSet on the two cloud nodes, listening on
-`127.0.0.1:9080/9443` behind host nginx (PROXY protocol v2). Because it has no
-pod IP, the tenant ingress policy cannot select it by namespace or pod label:
-its packets arrive from a node address. The chart's `edge.sources` /
-`edge.sourcesIPv6` lists every address that could be the source - the mesh
-addresses `10.98.1.11/12` and `fd00:98::11/12`, and the per-node flannel/cni
-gateway addresses `10.42.<n>.0/32` and `10.42.<n>.1/32` for the podCIDRs
-`10.42.0.0/24` (plat-bos) and `10.42.1.0/24` (plat-nyc).
-
-**UNVERIFIED**: which of those the kernel actually chooses for a cross-node
-`Gateway -> pod` connection. kube-router already accepts same-node traffic, so
-the same-node case needs nothing. If the edge path fails while intra-tenant
-traffic works, read the source off the destination node:
-
-```
-kubectl -n <tenant-ns> exec <pod> -- cat /proc/net/nf_conntrack | grep <edge-ip>
-```
-
-and add the address it shows to `edge.sources` in `charts/tenant/values.yaml`
-(then redeploy the tenant). `scripts/verify-tenant.sh --edge` exercises the
-public path; the intra-tenant path is exercised by every other check.
-
-Also unverified until A10 runs: the AppProject role policy form for
-apps-in-any-namespace (`p, proj:<project>:<role>, applications, *,
-<project>/<argo-namespace>/*, allow`, from Argo CD's documentation) and every
-CEL expression in `platform/policy/`. A10 dry-runs them against the live
-cluster; a rejected policy shows up as a `ValidatingAdmissionPolicy` with a
-`type: Accepted` condition of `False` and the compile error in its message.
-
-Traefik accepting several Gateways on the one `9443` entrypoint (the platform
-Gateway plus one per tenant) is assumed, not proven. If a tenant Gateway's
-`Accepted` condition is `False` with a listener-conflict reason, the fallback is
-the same one `docs/enable-later.md` describes for Argo CD: declare the tenant's
-listeners on `platform/gateway/gateway.yaml` and delete the tenant Gateway,
-keeping exactly one owner of the entrypoint. It costs the per-tenant
-`allowedRoutes` selector, so it is a decision, not a default.
+- Pick its runtime class. Run a node-level pod (hostNetwork, hostPID, hostIPC, hostPath). Publish
+  a NodePort, LoadBalancer or ExternalName Service.
+- Raise its quota or widen its LimitRange. `edit` grants only get, list and watch on those, and the
+  AppProject blacklists ResourceQuota, LimitRange and NetworkPolicy.
+- Create namespaces, label them for the home node, or read anything in `argocd`, `openbao`,
+  `traefik`, the platform namespaces or another tenant.
+- Reach anything on the tailnet except the API on port 6443.
 
 ## Onboarding a friend
 
-Do these in order. Steps 1, 3 and 5 are the operator's; step 2 is a reviewed
-change in this repository.
+Before you start, decide:
 
-### 1. Identity (Pocket ID, `au.2143.me`)
+- **Name:** `<t>`.
+- **Namespaces:** default `[web]`.
+- **Quota:** check capacity first ([cluster.md](cluster.md#capacity)). Keep `limitRange.max.cpu`
+  at 4 or below, the size of `plat-bos`.
+- **Hostnames:** concrete names, `wildcardTLS`, or none.
+- **Bandwidth:** a per-pod cap, or none.
+- **Friend details:** their GitHub username and the email for their Pocket ID account.
 
-* Create the group `tenant-<name>` and add the friend to it.
-* The OIDC client `cloud-kube` is shared by every friend (public client, PKCE,
-  redirect `http://localhost:8000`). Do not create one per tenant.
+The steps alternate between the owner (identity, credentials, the OpenBao script) and anyone with
+merge rights (the repo change). Each step says who.
 
-### 2. Tenant file
+### 1. Identity: Pocket ID at `au.2143.me` (owner)
 
-Copy the example in `tenants/README.md` to `tenants/<name>.yaml` and set
-`tenant`, `oidcGroup: tenant-<name>`, `repos`, `namespaces`, `hostnames` and the
-quota. Hostnames under `cloud.2143.me` need no DNS change: the platform record
-`*.cloud.2143.me` (both edge addresses `2.25.220.79` and `31.132.60.154`)
-answers for any name below it that has no records of its own, at any depth, so
-`echo.canary.cloud.2143.me` resolves through it (RFC 4592 wildcard
-synthesis). Check with `dig +short @ns1.desec.io <hostname>`. Do not add exact
-records under `<name>.cloud` without a reason: once any name below
-`<name>.cloud.2143.me` exists, that name stops being covered by the wildcard,
-and so do its other children. Certificates are the opposite: a TLS wildcard
-covers one label only, which is why each hostname gets its own HTTP-01
-certificate unless `wildcardTLS` is on.
+1. Create the friend's Pocket ID user if they have none, and the group `tenant-<t>-admin`. Add them
+   to the group.
+2. On the client `cloud-openbao`, add the redirect URI
+   `https://bao.cloud.2143.me/v1/t-<t>/auth/oidc/oidc/callback`.
+3. The other clients (`cloud-kube`, `cloud-headscale`, `cloud-argocd`) are shared by every tenant.
+   Change nothing on them.
 
-Merge it. The ApplicationSet (`apps/tenants.yaml`) generates
-`tenant-<name>` in project `platform`, wave 5; Argo creates the namespaces,
-quota, policies, RBAC, AppProject, SecretStores and Gateway.
+### 2. Git repository (owner)
 
-### 3. OpenBao namespace
+1. Create `2143-Labs/tenant-<t>`. Make it public: Argo reads it without credentials, and secrets
+   never go in it.
+2. Copy the README from an existing tenant repository, such as `tenant-ewan`, and replace the
+   name. It explains namespaces, hostnames, ExternalSecrets, an Application, an HTTPRoute and the
+   local-path warning.
+3. Add the friend as a collaborator with `push` on that repository only:
 
-Run, as the operator, with an admin token:
+   ```bash
+   gh api -X PUT repos/2143-Labs/tenant-<t>/collaborators/<github-user> -f permission=push
+   ```
 
-```
-scripts/bao-tenant.sh <name> [<oidcGroup>]
-```
+### 3. DNS, wildcard tenants only (owner or operator)
 
-The admin token can be your own Pocket ID login: sign in at
-`https://bao.cloud.2143.me/ui/` and use **User menu -> Copy token**.
+Skip this step when the tenant uses only concrete `hostnames`. The platform record
+`*.cloud.2143.me` already covers any name below it, at any depth. Check with
+`dig +short @ns1.desec.io <hostname>`.
 
-It creates the OpenBao namespace `t-<name>`, the KV v2 mount `kv/`, the
-`kubernetes` auth mount, the `eso` role bound to ServiceAccount `eso` in
-`t-<name>-*` (read-only on `kv/*`), and an OIDC role for the tenant's group
-(the second argument, which must equal `oidcGroup` in the tenant file; default
-`tenant-<name>`) with admin inside that namespace only. It is idempotent.
+For `wildcardTLS: true`, make two deSEC changes first:
 
-The SecretStores validate OpenBao's internal certificate against the cluster's
-CA. ESO in a namespaced store can only read a CA from its own namespace and the
-cluster has no trust-manager, so the tenant chart renders an `openbao-ca`
-ConfigMap in every workload namespace (a public certificate, committed on
-purpose - see `platform/external-secrets/README.md`). The PEM comes from
-`openbao.caBundle` in `charts/tenant/values.yaml`, which already holds the real
-OpenBao CA, so a tenant file inherits it and needs no CA setting of its own. If
-the CA is ever replaced, update that one value:
-
-```
-kubectl -n openbao get secret openbao-ca -o jsonpath='{.data.ca\.crt}' | base64 -d
+```bash
+# Let cert-manager's token write this tenant's challenge record.
+desec add-token-policy --domain 2143.me -t TXT -s _acme-challenge.<t>.cloud --write <cert-manager token id>
+# Give the tenant subtree its own wildcard.
+desec add-record 2143.me -t A -s '*.<t>.cloud' --ttl 900 -r 2.25.220.79 -r 31.132.60.154
 ```
 
-A store whose CA matches nothing fails closed: `kubectl -n t-<name>-web get
-secretstore openbao` shows `Ready=False` and every ExternalSecret in that
-namespace stops refreshing.
+The token's default policy is no-write, so without the first change issuance fails with a 403 from
+deSEC.
 
-### 4. Tailnet
+The second change is needed because, while the challenge TXT record exists, `<t>.cloud.2143.me`
+becomes an existing, empty name. Every `x.<t>.cloud.2143.me` then stops matching
+`*.cloud.2143.me` and returns NXDOMAIN until cert-manager cleans up, and that happens again at
+every renewal.
 
-The API is only reachable over the tailnet (`kube.cloud.2143.me`, which resolves
-to the two cloud nodes' tailnet addresses via headscale's `extra_records`). The
-headscale ACL allows `group:tenant-<name>` to reach `tag:kube-api:6443` and
-nothing else.
+### 4. The tenant change (pull request)
 
-* Create a user in headscale (`headscale users create <name>`) and send them a
-  preauth key (`headscale preauthkeys create --user <name> --expiration 24h`).
-* They join with `tailscale up --login-server https://net.cloud.2143.me --authkey <key>`.
-* Add the user to the ACL group `group:tenant-<name>` in the headscale policy.
+One pull request with three files:
 
-### 5. Their kubeconfig
+1. **`tenants/<t>.yaml`:** copy `tenants/timestone.yaml` or `tenants/ewan.yaml`. Set:
+   - `tenant`, `oidcGroup: tenant-<t>-admin`;
+   - `repos: [https://github.com/2143-Labs/tenant-<t>.git]`;
+   - `namespaces`, `quota`, `limitRange`, `hostnames`/`wildcardTLS` and `bandwidth`.
 
+   The contract is in `tenants/README.md`.
+2. **`platform/headscale/configmap.yaml`:**
+   - add `tenant-<t>-admin` to `oidc.allowed_groups`;
+   - add an empty `"group:tenant-<t>": []` under `groups`;
+   - add the ACL rule:
+
+   ```json
+   {
+     "action": "accept",
+     "src": ["group:tenant-<t>"],
+     "dst": ["tag:kube-api:6443"]
+   }
+   ```
+
+3. **`platform/headscale/deployment.yaml`:** increment the annotation `2143.me/config-revision`.
+   headscale does not watch its ConfigMap; the annotation change restarts the pod.
+
+After the merge, the ApplicationSet creates `tenant-<t>` in wave 5. It shows `Synced/Degraded`
+until step 5, because the SecretStores cannot authenticate to an OpenBao namespace that does not
+exist yet. That is expected.
+
+### 5. OpenBao namespace (owner)
+
+1. Get an admin token: sign in at `https://bao.cloud.2143.me/ui/` and use the person icon →
+   **Copy token**.
+2. From a machine with the `platform-admin` context:
+
+   ```bash
+   kubectl --context platform-admin -n openbao cp scripts/bao-tenant.sh openbao-0:/tmp/bao-tenant.sh
+   kubectl --context platform-admin -n openbao exec -it openbao-0 -- \
+     env BAO_ADDR=https://127.0.0.1:8200 BAO_CACERT=/openbao/tls/ca.crt \
+     sh /tmp/bao-tenant.sh <t> tenant-<t>-admin
+   kubectl --context platform-admin -n openbao exec openbao-0 -- rm -f /tmp/bao-tenant.sh
+   ```
+
+   It prompts for:
+   - the token;
+   - the `cloud-openbao` client ID, `7ed0ae9d-184b-4f8d-9297-95bfd63bd744`;
+   - the `cloud-openbao` client secret.
+
+The script creates the OpenBao namespace `t-<t>` with:
+
+- the KV v2 mount `kv/`;
+- `kubernetes` auth with the role `eso` (read-only on `kv/*`, bound to ServiceAccount `eso` in
+  `t-<t>-*`);
+- OIDC with the role `tenant` for the group.
+
+It is idempotent, and it ends with
+`auth oidc/role/tenant: written (group tenant-<t>-admin -> tenant-admin)`. The second argument must
+equal `oidcGroup` in the tenant file.
+
+The SecretStores trust OpenBao through the `openbao-ca` ConfigMap that the chart renders into every
+workload namespace, from `openbao.caBundle` in `charts/tenant/values.yaml`. That certificate is
+public and is committed on purpose. If the CA is ever replaced, update that one value from
+`kubectl -n openbao get secret openbao-ca -o jsonpath='{.data.ca\.crt}' | base64 -d`.
+
+Check:
+
+```bash
+kubectl --context platform-admin -n t-<t>-web get secretstore openbao   # Valid, Ready True
+kubectl --context platform-admin -n argocd get application tenant-<t>   # Synced Healthy
 ```
-apiVersion: v1
-kind: Config
-clusters:
-  - name: cloud
-    cluster:
-      server: https://kube.cloud.2143.me:6443
-      certificate-authority-data: <cluster CA, from the platform-admin kubeconfig>
-contexts:
-  - name: cloud-<name>
-    context:
-      cluster: cloud
-      user: oidc-<name>
-current-context: cloud-<name>
-users:
-  - name: oidc-<name>
-    user:
-      exec:
-        apiVersion: client.authentication.k8s.io/v1beta1
-        interactiveMode: IfAvailable
-        command: kubelogin
-        args:
-          - get-token
-          - --oidc-issuer-url=https://au.2143.me
-          - --oidc-client-id=<the cloud-kube client id>
-          - --oidc-extra-scope=groups
-          - --oidc-extra-scope=email
-          - --oidc-redirect-url=http://localhost:8000
+
+### 6. Prove the slice (operator)
+
+```bash
+scripts/verify-tenant.sh <t> --group tenant-<t>-admin            # add --edge once a route exists
 ```
 
-`kubelogin` (or `tanzu credential` / `kubectl oidc-login`) opens a browser; the
-redirect port must be the one registered on the `cloud-kube` client. The token's
-groups claim becomes `oidc:tenant-<name>` in Kubernetes RBAC via the
-kube-apiserver's `AuthenticationConfiguration`.
+Every check must pass; the current tenants pass 32 of 32 without `--edge`. The script creates
+throwaway pods while impersonating the tenant group, so it exercises the same admission path a
+friend's `kubectl apply` takes. For a wildcard tenant, also check that
+`kubectl -n traefik get certificate t-<t>-wildcard-tls` is Ready.
 
-### 6. Prove it
+### 7. Tailnet and kubeconfig (friend, then owner)
 
-```
-scripts/verify-tenant.sh <name> --edge --short-host <first hostname>
-```
+1. The friend installs tailscale and `kubelogin`:
+   - Homebrew: `brew install int128/kubelogin/kubelogin`;
+   - krew: `kubectl krew install oidc-login`;
+   - Nix: `kubelogin-oidc`.
+2. The friend joins and signs in with Pocket ID:
 
-Every check must pass. The script creates throwaway pods as the tenant
-(impersonation), so it proves the same admission path a friend's `kubectl apply`
-would take.
+   ```bash
+   tailscale up --login-server https://net.cloud.2143.me
+   ```
 
-## Day-2 operations
+   Keep tailscale's DNS on (the default, `--accept-dns`): `kube.cloud.2143.me` exists only in the
+   tailnet's MagicDNS. Their device joins but can reach nothing until the next step.
+3. The owner finds their headscale user:
 
-* **Quota change**: edit `tenants/<name>.yaml`, merge. The Application syncs the
-  new ResourceQuota.
-* **New hostname**: add it to `hostnames` (DNS is covered by the platform
-  wildcard, see step 2). Expect a new
-  Certificate and a new listener; the Gateway annotation
-  (`cert-manager.io/cluster-issuer`) is HTTP-01.
-* **Wildcard**: `wildcardTLS: true` switches every listener on that Gateway to
-  DNS-01, because a Gateway carries one issuer annotation. Two deSEC changes
-  come first:
-  * Let the cert-manager token (`cloud-cert-manager`) write the challenge:
-    `desec add-token-policy --domain 2143.me -t TXT -s _acme-challenge.<name>.cloud --write <token id>`.
-    The token's default policy is no-write, so without this the issuance
-    fails with a 403 from deSEC.
-  * Add an explicit `*.<name>.cloud` A record (both edge addresses, TTL 900).
-    The platform wildcard alone is not enough here: while the challenge TXT
-    record exists, `<name>.cloud.2143.me` becomes an existing (empty) name, and
-    every `x.<name>.cloud.2143.me` stops matching `*.cloud.2143.me` and
-    returns NXDOMAIN until cert-manager cleans up - at every renewal.
-* **Node reinstalled with a new podCIDR**: update `edge.sources` in
-  `charts/tenant/values.yaml` (see the comment there) or the edge→pod path
-  breaks on the new node while direct intra-tenant traffic keeps working.
+   ```bash
+   kubectl --context platform-admin -n headscale exec deploy/headscale -- headscale users list
+   ```
+
+4. In a pull request:
+   - add the user's email, exactly as listed, to `"group:tenant-<t>"` in
+     `platform/headscale/configmap.yaml`;
+   - bump `2143.me/config-revision`;
+   - merge.
+5. Send them this kubeconfig. Get the cluster CA, which is public, with
+   `kubectl --context platform-admin -n default get cm kube-root-ca.crt -o jsonpath='{.data.ca\.crt}' | base64 -w0`.
+
+   ```yaml
+   apiVersion: v1
+   kind: Config
+   clusters:
+     - name: cloud
+       cluster:
+         server: https://kube.cloud.2143.me:6443
+         certificate-authority-data: <cluster CA, base64>
+   contexts:
+     - name: cloud-<t>
+       context:
+         cluster: cloud
+         user: oidc
+         namespace: t-<t>-web
+   current-context: cloud-<t>
+   users:
+     - name: oidc
+       user:
+         exec:
+           apiVersion: client.authentication.k8s.io/v1beta1
+           interactiveMode: IfAvailable
+           command: kubectl
+           args:
+             - oidc-login
+             - get-token
+             - --oidc-issuer-url=https://au.2143.me
+             - --oidc-client-id=098b557c-c4f5-4c7d-89af-cf97ef653114
+             - --oidc-extra-scope=groups
+             - --oidc-extra-scope=email
+             - --oidc-redirect-url=http://localhost:8000
+   ```
+
+   The redirect must stay `http://localhost:8000`, the one registered on `cloud-kube`. The first
+   command opens a browser and may time out while they log in; running it again works.
+6. The friend proves it:
+   - `kubectl auth whoami` shows `oidc:<their username>` with group `oidc:tenant-<t>-admin`;
+   - `kubectl get pods` works in `t-<t>-web`.
+
+### 8. Hand-off message (owner)
+
+Tell the friend:
+
+- their namespaces and repository;
+- their hostnames;
+- their quota, the bandwidth cap if any, and that storage is local-path;
+- that they deploy by committing to their repository and creating an Application in `t-<t>-argo`
+  with `project: <t>`. The README in their repository has a working example.
+- how to use OpenBao: sign in at `https://bao.cloud.2143.me/ui/` with namespace `t-<t>`, method
+  OIDC, role `tenant`. Secrets go in `kv/`, and workloads read them with an ExternalSecret against
+  the SecretStore `openbao`.
+
+Record the tenant on the operator board.
+
+## Changing a slice
+
+|Change|How|
+|---|---|
+|Quota or LimitRange|Edit `tenants/<t>.yaml` and merge. Check capacity first.|
+|Bandwidth|Set or clear `bandwidth`. Only pods created afterwards pick it up, so restart the tenant's workloads.|
+|New concrete hostname|Add it to `hostnames`. DNS is covered by the platform wildcard. A new listener and an HTTP-01 Certificate appear; on a wildcard tenant the Gateway uses DNS-01 for every listener.|
+|Turn on `wildcardTLS`|Make the two deSEC changes in step 3, then set `wildcardTLS: true`. The Gateway's issuer annotation switches every listener to DNS-01, because a Gateway carries one issuer annotation.|
+|Another namespace|Add it to `namespaces`. It gets a quota of its own; the quota is per namespace, not per tenant.|
+|Another member|Add them to the Pocket ID group. After their first tailnet login, add their headscale user to `group:tenant-<t>` and bump the revision.|
+|Another repository|Add its exact URL to `repos`.|
+|Node reinstalled with a new podCIDR|Update `edge.sources` in `charts/tenant/values.yaml`, following its comment. Otherwise the edge-to-pod path breaks on that node while intra-tenant traffic keeps working.|
 
 ## Offboarding
 
-Order matters: remove the workloads while the tenant's access still exists,
-then the platform objects, then the identity.
+Order: cut access first, keep data until it is saved, then remove the platform objects, and clean
+up identity and DNS last. Keep `tenants/<t>.yaml` until step 4.
+The ApplicationSet uses `create-update`, so deleting the file never deletes the tenant. That is
+deliberate: a stray git operation must not destroy a friend's data.
 
-1. Delete the tenant's Applications (`kubectl -n t-<name>-argo delete
-   applications --all`), or delete the generated `tenant-<name>` Application if
-   you want the platform objects gone too. The ApplicationSet is
-   `create-update`, so deleting `tenants/<name>.yaml` alone leaves everything
-   running - that is deliberate.
-2. Delete the generated Application `tenant-<name>` (prunes namespaces, quota,
-   AppProject, Gateway) once you are sure no data is needed. Back up any PVC
-   first; namespace deletion takes the volumes with it.
-3. OpenBao: delete the namespace `t-<name>` (its KV mount goes with it) and the
-   OIDC role:
-   `bao namespace delete t-<name>`.
-4. headscale: remove the user's nodes from the ACL group and
-   `headscale users destroy <name>`.
-5. Pocket ID: remove the user from `tenant-<name>` and delete the group.
-6. DNS: remove the hostname records.
-7. Remove `tenants/<name>.yaml`.
+1. **Cut access (owner).**
+   - Pocket ID: remove each member from `tenant-<t>-admin`. New logins to the API, Argo, OpenBao and
+     the tailnet stop at once. A kubectl token already issued stays valid until it expires.
+   - headscale: run `headscale nodes list` and delete each of their nodes with
+     `headscale nodes delete -i <id> --force`. Then run
+     `headscale users destroy --name <username> --force`, using the Username column of
+     `headscale users list`. All of these run through `kubectl -n headscale exec deploy/headscale --`.
+   - GitHub: remove the collaborator:
+
+     ```bash
+     gh api -X DELETE repos/2143-Labs/tenant-<t>/collaborators/<user>
+     ```
+2. **Save data if anyone wants it.**
+   - PVC contents: copy them out with a pod in the namespace.
+   - CNPG: take a final backup.
+   - OpenBao: run `bao kv get` as an admin in `t-<t>`.
+
+   Deleting a namespace deletes its local-path volumes for good.
+3. **Remove the tenant's workloads:**
+
+   ```bash
+   kubectl --context platform-admin -n t-<t>-argo delete applications --all
+   ```
+
+   Their finalizers prune what each Application deployed.
+4. **Remove the tenant from git (pull request).** In one pull request:
+   - delete `tenants/<t>.yaml`;
+   - remove `tenant-<t>-admin` from `allowed_groups`, and the `group:tenant-<t>` entry and its ACL
+     rule from the headscale policy;
+   - bump `2143.me/config-revision`.
+
+   Merge it, then delete the generated Application. This prunes the namespaces, quota, RBAC,
+   AppProject, SecretStores and Gateway; the Gateway's Certificates are garbage-collected with it.
+
+   ```bash
+   kubectl --context platform-admin -n argocd delete application tenant-<t>
+   kubectl --context platform-admin get ns -l 2143.me/tenant=<t>                # nothing
+   kubectl --context platform-admin -n traefik get gateway,certificate | grep "t-<t>"   # nothing
+   ```
+
+   Delete the Application only after the file is gone, or the ApplicationSet recreates it.
+5. **OpenBao (owner).** Run inside `openbao-0` with an admin token, as in onboarding step 5:
+   - `bao namespace delete t-<t>`. The delete cascades to the namespace's mounts, policies and
+     tokens, and runs in the background.
+   - Repeat `bao namespace list` until `t-<t>/` is gone.
+6. **Pocket ID (owner).**
+   - Remove the redirect URI `https://bao.cloud.2143.me/v1/t-<t>/auth/oidc/oidc/callback` from
+     `cloud-openbao`.
+   - Delete the group `tenant-<t>-admin`.
+   - Delete the friend's Pocket ID user only if they use nothing else.
+7. **DNS, wildcard tenants (owner or operator).**
+
+   ```bash
+   desec delete-record 2143.me -t A -s '*.<t>.cloud'
+   desec list-token-policies <cert-manager token id>     # find the _acme-challenge.<t>.cloud policy
+   desec delete-token-policy <cert-manager token id> <policy id>
+   ```
+
+8. **Repository (owner):** run `gh repo archive 2143-Labs/tenant-<t>`, or delete it once the friend
+   has a copy.
+9. **Record it** on the operator board.
 
 ## Where each piece lives
 
 |Piece|File|
 |---|---|
 |Chart and defaults|`charts/tenant/`|
-|Tenant files|`tenants/<name>.yaml` (contract: `tenants/README.md`)|
+|Tenant files|`tenants/<t>.yaml` (contract: `tenants/README.md`)|
 |ApplicationSet|`apps/tenants.yaml`|
 |Cluster policies and RuntimeClass|`platform/policy/`, applied by `apps/policy.yaml` (wave -6)|
+|Tailnet admission and ACL|`platform/headscale/configmap.yaml`|
+|OpenBao tenant script|`scripts/bao-tenant.sh`|
 |Isolation checks|`scripts/verify-tenant.sh`|
 |Canary workload|`examples/canary/`|
 
+## Edge source addresses
+
+Traefik is hostNetwork, so the tenant ingress policy cannot select it by namespace or pod label:
+its packets arrive from a node address. The chart's `edge.sources` and `edge.sourcesIPv6` list
+every address that could be that source:
+
+- the mesh addresses `10.98.1.11/12` and `fd00:98::11/12`;
+- the per-node flannel and cni gateway addresses `10.42.<n>.0/32` and `10.42.<n>.1/32`, for the
+  podCIDRs `10.42.0.0/24` (`plat-bos`) and `10.42.1.0/24` (`plat-nyc`).
+
+`verify-tenant.sh canary --edge` passes through both edges with this list. If the edge path ever
+fails while intra-tenant traffic works, read the real source address on the destination node:
+
+```
+kubectl -n <tenant-ns> exec <pod> -- cat /proc/net/nf_conntrack | grep <edge-ip>
+```
+
+Then add it to `edge.sources`.
+
 ## Known gap: creating Applications through the Argo UI or CLI
 
-`application.namespaces: "t-*-argo"` (bootstrap/argocd/cmd-params.yaml) lets
-Argo watch those namespaces, and the vendored `argocd-application-controller`
-ClusterRole can patch Applications anywhere, so `kubectl apply -f` of an
-Application in `t-<name>-argo` works today. The `argocd-server` ClusterRole in
-the vendored install grants `applications` only `get/list/watch` cluster-wide
-(plus `*/*` `delete/get/patch`), so **creating or editing an Application from
-the UI or `argocd app create` fails until Argo's
-`examples/k8s-rbac/argocd-server-applications` ClusterRole/Binding is added to
-`bootstrap/argocd/`**. It is a platform-side change (the tenant's own Kubernetes
-Role for `applications` in `t-<name>-argo` is already correct); until then,
-document `kubectl apply` as the supported path.
+`application.namespaces: "t-*-argo"` (`bootstrap/argocd/cmd-params.yaml`) lets Argo watch those
+namespaces. The vendored `argocd-application-controller` ClusterRole can patch Applications
+anywhere, so `kubectl apply -f` of an Application in `t-<t>-argo` works.
+
+The `argocd-server` ClusterRole in the vendored install grants `applications` only get, list and
+watch cluster-wide, plus delete, get and patch on `*/*`. Creating or editing an Application from
+the UI or with `argocd app create` therefore fails until Argo's
+`examples/k8s-rbac/argocd-server-applications` ClusterRole and binding are added to
+`bootstrap/argocd/`. Until then, `kubectl apply` of the Application into `t-<t>-argo` is the
+supported path.

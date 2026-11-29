@@ -10,7 +10,7 @@ metadata:
     app.kubernetes.io/name: argocd-cm
     app.kubernetes.io/part-of: argocd
 data:
-  # Public URL. Reached only through the SSO-gated route in apps-pending/.
+  # Public URL, served by the SSO-gated route (apps/argocd-sso.yaml).
   url: https://argo.cloud.2143.me
   # Local admin is off: login is Pocket ID only (client cloud-argocd; the
   # secret comes from OpenBao through Secret argocd-oidc, platform/argocd-sso).

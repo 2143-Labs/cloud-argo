@@ -52,16 +52,23 @@ Applications sync in wave order:
 |---|---|
 | -30 | `root` (creates the rest) |
 | -20 | `argocd` (self-management; prune and selfHeal off) |
-| -10 | `gateway-api-crds` |
+| -10, -9 | `gateway-api-crds`, `traefik-crds` |
 | -8 | `cert-manager` |
 | -7 | `traefik`, `platform-gateway` |
-| -6 | `policy` |
+| -6 | `policy`, `platform-rbac` |
 | -5 | `cluster-issuers` |
 | -4 | `openbao` |
 | -3 | `external-secrets` |
-| -2 | `cnpg` |
-| 1 | `headscale` |
+| -2, -1 | `cnpg`, `cnpg-barman-plugin` |
+| 0 | `argocd-sso`, `openbao-route` |
+| 1 | `desec-webhook`, `headscale`, `openbao-snapshots` |
+| 2 | `cluster-issuers-dns01` |
 | 5 | `whoami`, `tenants` |
+
+On a cluster rebuilt from scratch, the secret-dependent Applications (waves 0
+to 2, and the tenants' SecretStores) stay Degraded until OpenBao is initialised
+and seeded ([openbao.md](openbao.md)). That is expected; they recover on their
+own once their ExternalSecrets resolve.
 
 `whoami` is the edge smoke test: once `https://whoami.cloud.2143.me` answers
 with the whoami page and a valid certificate, routing, TLS and PROXY-protocol
@@ -69,9 +76,11 @@ handling all work.
 
 ## Initial admin password
 
-The local `admin` account exists while `admin.enabled` is `"true"` (it is
-`"false"` only after the pending SSO app is enabled). Read the generated
-password, never copy it into git, chat or a ticket:
+`argocd-cm` sets `admin.enabled: "false"`: login is Pocket ID only
+(`argo.cloud.2143.me`, group `platform-admins` → `role:admin`). On a fresh
+bootstrap, before SSO works, the generated password below is useless until
+`admin.enabled` is set back to `"true"` temporarily. Read it, never copy it
+into git, chat or a ticket:
 
 ```bash
 kubectl --context platform-admin -n argocd get secret argocd-initial-admin-secret \
@@ -80,14 +89,11 @@ kubectl --context platform-admin -n argocd get secret argocd-initial-admin-secre
 
 User: `admin`.
 
-## The UI has no public route yet
+## Reaching the UI
 
-There is deliberately no listener or HTTPRoute for `argo.cloud.2143.me` in the
-synced tree. Both live in `apps-pending/argocd-sso.yaml` and must not be enabled
-before Pocket ID login works - otherwise the UI is public with only the admin
-password in front of it.
-
-Until then, reach it over a port-forward (argocd-server speaks plain HTTP behind
+The UI is public at `https://argo.cloud.2143.me` behind Pocket ID
+(`apps/argocd-sso.yaml`). When SSO is broken, use a port-forward with the
+`platform-admin` kubeconfig instead (argocd-server speaks plain HTTP behind
 Traefik, hence `server.insecure: "true"`):
 
 ```bash
@@ -95,7 +101,7 @@ kubectl --context platform-admin -n argocd port-forward svc/argocd-server 8080:8
 # http://localhost:8080
 ```
 
-Enable steps: `docs/enable-later.md`.
+How SSO was enabled, and its rollback: `docs/enable-later.md`.
 
 ## Tenant Applications in other namespaces
 

@@ -22,8 +22,8 @@ ui:
   enabled: true
 
 # The chart's snapshot agent is off: the snapshot CronJob is its own Application
-# (apps-pending/openbao-snapshots.yaml) so it can be enabled after its B2
-# credentials exist.
+# (apps/openbao-snapshots.yaml), which reads its B2 credentials from OpenBao
+# through ESO.
 snapshotAgent:
   enabled: false
 

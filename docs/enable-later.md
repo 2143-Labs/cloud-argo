@@ -1,12 +1,21 @@
 # Enabling deferred components
 
-Some Applications need secret material or identity configuration that does not
-exist yet. They live in `apps-pending/` (not synced by `root`) with manual sync
-policy, and are enabled by moving the file into `apps/` and following the steps
-below. Each section is written so the whole sequence can be executed and
-reverted without touching the cluster by hand except where noted.
+These Applications needed secret material or identity configuration that did
+not exist at bootstrap. They used to wait in `apps-pending/` (not synced by
+`root`) and were enabled by moving the file into `apps/`.
 
-## OpenBao itself (`apps-pending/openbao.yaml`)
+**As of 2026-11-29 every component below is enabled, and `apps-pending/` no
+longer exists.** This page is kept as the record of how each one came up. It
+is also the checklist for a rebuild from scratch, and each section's checks
+and rollback still apply. On a rebuild the files are already in `apps/`, so
+skip the `git mv` steps: each Application stays Degraded until its
+prerequisite exists, then recovers. To disable a component now, remove its
+file from `apps/`; prune deletes its objects, so read its Rollback first.
+
+The current layout is in `docs/cluster.md`; tenant procedures are in
+`docs/tenancy.md`.
+
+## OpenBao itself (`apps/openbao.yaml`)
 
 Held back until the unseal key exists on every node: the pods mount
 `/run/openbao-seal` (hostPath, type Directory) and would sit in
@@ -20,7 +29,7 @@ Held back until the unseal key exists on every node: the pods mount
 
 ## Argo CD SSO and the public UI route
 
-**Files:** `apps-pending/argocd-sso.yaml` (Application), `platform/argocd-sso/`
+**Files:** `apps/argocd-sso.yaml` (Application), `platform/argocd-sso/`
 (Gateway `argocd` for `argo.cloud.2143.me`, HTTPRoute, ServiceAccount `eso`,
 SecretStore, the `openbao-ca` ConfigMap, ExternalSecret, and the `argocd-cm`
 fragment).
@@ -119,10 +128,10 @@ ConfigMap is harmless to leave.
 
 ## deSEC DNS-01 webhook and the DNS-01 ClusterIssuers
 
-**Files:** `apps-pending/desec-webhook.yaml` (Application, two sources),
+**Files:** `apps/desec-webhook.yaml` (Application, two sources),
 `platform/desec-webhook-secrets/` (ServiceAccount `eso`, ConfigMap
 `openbao-ca`, SecretStore `openbao`, ExternalSecret `desec-io-dns`),
-`apps-pending/cluster-issuers-dns01.yaml` (Application),
+`apps/cluster-issuers-dns01.yaml` (Application),
 `platform/cluster-issuers-dns01/issuer.yaml` (both ClusterIssuers).
 
 **Why deferred:** the webhook cannot solve anything without the deSEC API
@@ -135,8 +144,10 @@ token, which lives in OpenBao at `platform/cert-manager/desec` (property
 - OpenBao unsealed and `scripts/bao-bootstrap.sh` run. It creates the
   Kubernetes-auth role `cert-manager` bound to ServiceAccount `eso` in
   namespace `cert-manager`, which may read `platform/data/cert-manager/*` only.
-- `platform/cert-manager/desec` seeded with `token`: a deSEC API token allowed
-  to edit `cloud.2143.me` (owner step). Seed it with
+- `platform/cert-manager/desec` seeded with `token`: a deSEC API token whose
+  default policy is no-write, plus one TXT write policy per
+  `_acme-challenge.<name>.cloud` (owner step). A wildcard tenant adds its own
+  policy (docs/tenancy.md, onboarding step 3). Seed it with
   `scripts/bao-seed-platform.sh desec` (header shows how to run it in the
   pod): it reads with echo off and stores without the trailing newline that
   `bao kv put token=-` would keep.
@@ -263,13 +274,18 @@ therefore defaults `wildcardTLS: false` and serves only the reviewed
 - The OpenBao CA in `charts/tenant/values.yaml` (`openbao.caBundle`) is already
   the real certificate, so a tenant file needs nothing for the SecretStores to
   trust OpenBao.
-- A DNS record for `*.<tenant>.cloud.2143.me` pointing at `2.25.220.79` and
-  `31.132.60.154`. The platform's `*.cloud.2143.me` record matches exactly one
-  label, so it does not cover this name.
+- An explicit A record for `*.<tenant>.cloud.2143.me`, pointing at
+  `2.25.220.79` and `31.132.60.154`. The platform's `*.cloud.2143.me` record
+  does cover names at any depth. But during every issuance the challenge TXT
+  record makes `<tenant>.cloud.2143.me` an existing name, and the platform
+  wildcard then stops answering below it.
+- A TXT write policy on the cert-manager token for
+  `_acme-challenge.<tenant>.cloud`.
 
 **Steps**
 
-1. Add the wildcard record (deSEC, TTL 900).
+1. Add the wildcard record and the token policy (docs/tenancy.md, onboarding
+   step 3).
 
 2. Set `wildcardTLS: true` in `tenants/<tenant>.yaml` and merge.
 
@@ -282,13 +298,18 @@ therefore defaults `wildcardTLS: false` and serves only the reviewed
 3. Check:
 
    ```bash
-   kubectl -n traefik get certificate t-<tenant>-wildcard
+   kubectl -n traefik get certificate t-<tenant>-wildcard-tls
    kubectl -n traefik get gateway t-<tenant> \
      -o jsonpath='{range .status.listeners[*]}{.name}={.conditions[?(@.type=="Accepted")].status}{"\n"}{end}'
    ```
 
-**Rollback:** set `wildcardTLS: false`, merge; Argo prunes the Certificate and
-the `t-<tenant>-wildcard-tls` Secret, and the annotation returns to HTTP-01.
+The gateway-shim creates that Certificate from the wildcard listener; the
+chart declares none (two Certificates for one Secret re-issue against each
+other).
+
+**Rollback:** set `wildcardTLS: false` and merge. The listener goes, the shim's
+Certificate goes with it, and the annotation returns to HTTP-01. Then remove
+the deSEC record and token policy.
 
 ## First real tenant (the canary)
 
@@ -326,13 +347,11 @@ an identity group access and allocates quota. The chart, the ApplicationSet and
    Requires the DNS record for `echo.canary.cloud.2143.me` (or
    `*.canary.cloud.2143.me`) and the `letsencrypt-http01` issuer.
 
-**Rollback:** delete the `canary-echo` and `tenant-canary` Applications (the
-latter prunes the namespaces and the Gateway), delete `tenants/canary.yaml`,
-then remove the OpenBao namespace with `bao namespace delete t-canary`.
+**Rollback:** the offboarding procedure in `docs/tenancy.md`.
 
 ## OpenBao public route (`bao.cloud.2143.me`)
 
-**Files:** `apps-pending/openbao-route.yaml` (Application), `platform/openbao-route/`
+**Files:** `apps/openbao-route.yaml` (Application), `platform/openbao-route/`
 (Gateway `openbao` in `traefik`, HTTPRoute, TraefikService and ServersTransport
 in `openbao`).
 
@@ -380,7 +399,7 @@ pruned with it.
 
 ## OpenBao raft snapshots to B2
 
-**Files:** `apps-pending/openbao-snapshots.yaml`, `platform/openbao-snapshots/`
+**Files:** `apps/openbao-snapshots.yaml`, `platform/openbao-snapshots/`
 (CronJob, ServiceAccount `openbao-snapshot`, ServiceAccount `eso`, SecretStore,
 ExternalSecret).
 
@@ -433,7 +452,7 @@ already applied. Snapshots already uploaded are harmless; prune manually.
 
 ## Cloud tailnet (headscale at `net.cloud.2143.me`)
 
-**Files:** `apps-pending/headscale.yaml`, `platform/headscale/` (ConfigMap with
+**Files:** `apps/headscale.yaml`, `platform/headscale/` (ConfigMap with
 `config.yaml` + HuJSON policy, Deployment, Service, PVC, SecretStore,
 ExternalSecret, CA ConfigMap, Gateway `headscale`, HTTPRoute).
 
@@ -481,10 +500,10 @@ in `platform/headscale/configmap.yaml` and the OpenBao CA in
    also fills `extra_records` (both `kube.cloud.2143.me` A values) and adds
    `tag:kube-api` to them.
 
-4. Tenant admission: add the tenant's Pocket ID group to
-   `oidc.allowed_groups` and its email to `group:tenant-<tenant>` in
-   `policy.hujson`, then bump the config revision. The ACL already limits that
-   group to `tag:kube-api:6443`.
+4. Tenant admission is part of onboarding (docs/tenancy.md, steps 4 and 7):
+   the group goes into `oidc.allowed_groups`, `group:tenant-<tenant>` gets an
+   ACL rule to `tag:kube-api:6443`, and each member's headscale user is added
+   after their first login, with a config-revision bump each time.
 
 **Rollback:** `git mv` the file back, push, delete the `headscale` Gateway and
 the namespace if desired. The PVC keeps sqlite; node registrations are lost only
@@ -492,9 +511,10 @@ if the PVC is deleted.
 
 ## Kubernetes API server OIDC (`cloud-kube`)
 
-**Files:** none in this repo. The kube-apiserver flags live in the platform
-k3s module in dotfiles; this section records the Pocket ID client so phase 3
-(A9) has it to hand.
+**Files:** none in this repo. The API server's structured authentication
+config lives in dotfiles `nixos/platform/apiserver-oidc.nix` (enabled
+2026-11-29; claims `preferred_username` and `groups`, both prefixed `oidc:`).
+The kubeconfig handed to friends is in docs/tenancy.md, onboarding step 7.
 
 **Why deferred:** the API server cannot be restarted into OIDC mode until the
 cluster is up, its serving certificates are issued, and the headscale route
@@ -506,9 +526,4 @@ the humans who stopped using them.
 
 |Client|ID|Notes|
 |---|---|---|
-|`cloud-kube`|`098b557c-c4f5-4c7d-89af-cf97ef653114`|Confidential client for the kube-apiserver's OIDC authenticator. The client *secret* is a secret: it belongs in OpenBao, not here.|
-
-The client ID is public and is safe in git; only the secret is not. A9's job is
-to set `--oidc-issuer-url=https://au.2143.me`, this client ID,
-`--oidc-username-claim`, `--oidc-groups-claim`, and the kubectl side
-(`kubelogin`/`oidc` auth provider) on every client it hands out.
+|`cloud-kube`|`098b557c-c4f5-4c7d-89af-cf97ef653114`|Public client (PKCE, redirect `http://localhost:8000`) used by kubelogin on every kubeconfig; it is the API server's audience. No client secret is involved.|
