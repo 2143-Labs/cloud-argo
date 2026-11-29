@@ -49,9 +49,12 @@ client secret and the RBAC policy (`policy.default: ""`,
   in namespace `openbao`. The convention and rotation order are in
   `platform/external-secrets/README.md` ("How the CA reaches a namespace");
   the store fails closed if the PEM ever stops matching.
-- `platform/argocd-sso/argocd-cm-oidc.yaml.fragment` carries the `clientID`
-  above. The client *secret* never appears in git: it comes from OpenBao
-  through Secret `argocd-oidc`.
+- The `oidc.config` with the `clientID` above lives in
+  `bootstrap/argocd/argocd-cm.yaml` (merged 2026-11-29, `admin.enabled:
+  "false"`). The client *secret* never appears in git: it comes from OpenBao
+  through Secret `argocd-oidc`, which must carry the label
+  `app.kubernetes.io/part-of: argocd` (set by the ExternalSecret template) or
+  Argo CD cannot resolve `$argocd-oidc:clientSecret`.
 
 **Steps**
 
@@ -88,14 +91,10 @@ client secret and the RBAC policy (`policy.default: ""`,
    `platform/argocd-sso/gateway.yaml` + the HTTPRoute's `namespace: traefik`
    parentRef rather than keeping two owners.
 
-3. Merge the `argocd-cm` fragment. Copy the two entries from
-   `platform/argocd-sso/argocd-cm-oidc.yaml.fragment` into the `data:` block of
-   `bootstrap/argocd/argocd-cm.yaml` as they are. The only edit is the one the
-   fragment cannot make itself: `admin.enabled: "false"` replaces the existing
-   `"true"`.
-
-   The fragment is not a separate Application on purpose: `argocd-cm` has
-   exactly one owner, the `argocd` Application.
+3. `argocd-cm` carries `oidc.config` and `admin.enabled: "false"` (done
+   2026-11-29 in the same change as step 1, so the UI was never public with
+   only the local admin login). It stays in `bootstrap/argocd/`: `argocd-cm`
+   has exactly one owner, the `argocd` Application.
 
    Commit and push. `argocd` syncs the ConfigMap; argocd-server reloads
    settings without a restart.
