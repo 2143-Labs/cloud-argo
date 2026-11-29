@@ -391,7 +391,7 @@ exists in OpenBao and the `openbao-snapshot` role has been written by
 **Prerequisites**
 
 - `platform/openbao/b2-snapshots` seeded with `AWS_ACCESS_KEY_ID` and
-  `AWS_SECRET_ACCESS_KEY` (bucket `2143-labs-cloud-backups`, prefix `openbao/`).
+  `AWS_SECRET_ACCESS_KEY` (bucket `2143-labs-public-argo`, prefix `openbao/`).
 - `scripts/bao-bootstrap.sh` has run (role `openbao-snapshot`, policy
   `openbao-snapshot`, ESO role `openbao`).
 - ESO is healthy and the SecretStore `openbao` in namespace `openbao` is

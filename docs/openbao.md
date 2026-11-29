@@ -145,7 +145,7 @@ running cluster. Keep offline copies of the current key.
 Snapshots go to Backblaze B2 hourly (30-day retention) from
 `apps-pending/openbao-snapshots.yaml`.
 
-1. Fetch one object from `s3://2143-labs-cloud-backups/openbao/` and verify the
+1. Fetch one object from `s3://2143-labs-public-argo/openbao/` and verify the
    name matches the expected `bao_<date>-<time>.snapshot`.
 2. In a scratch environment, not on the live cluster, start an OpenBao server
    with the same seal key (or `-dev` with a temporary seal) and run
