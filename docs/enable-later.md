@@ -459,7 +459,7 @@ in `platform/headscale/configmap.yaml` and the OpenBao CA in
    git mv apps-pending/headscale.yaml apps/headscale.yaml
    ```
 
-   Commit, push, `argocd app sync headscale`.
+   Commit, push; the Application syncs automatically.
 
 2. Verify:
 
@@ -470,9 +470,9 @@ in `platform/headscale/configmap.yaml` and the OpenBao CA in
    ```
 
    `{"status":"pass"}` from `/health`, and `True` for the ExternalSecret.
-   Gateway/HTTPRoute must be Accepted; the Service port carries
-   `appProtocol: kubernetes.io/h2c`, which is what makes Traefik speak HTTP/2
-   to the backend for tailscale clients.
+   Gateway/HTTPRoute must be Accepted. The Service port has no `appProtocol`
+   on purpose: tailscale clients upgrade `POST /ts2021` over HTTP/1.1, which an
+   h2c backend cannot carry.
 
 3. Join the first admin device (optional at this stage): `tailscale up
    --login-server https://net.cloud.2143.me`, complete Pocket ID, confirm the
