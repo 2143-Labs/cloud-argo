@@ -1,5 +1,4 @@
-# PENDING, not synced by root: the deSEC webhook that solves DNS-01, and the
-# Secret it needs.
+# The deSEC webhook that solves DNS-01, and the Secret it needs.
 #
 # Two sources on purpose. The webhook is an upstream chart, read from its git
 # repository at a pinned commit (the image tag is that same commit, so chart
@@ -7,14 +6,10 @@
 # desec-io-dns in this namespace are plain manifests in this repo. The chart's
 # own Role grants the webhook read on that one Secret and nothing else.
 #
-# Nothing here issues a certificate: it ships disabled until OpenBao holds
-# platform/cert-manager/desec. The ClusterIssuers that use it are wave 2
-# (apps-pending/cluster-issuers-dns01.yaml), after this Application is Ready.
+# Needs OpenBao platform/cert-manager/desec (token). The ClusterIssuers that use
+# it are wave 2 (cluster-issuers-dns01), after this Application is Ready.
 #
-# Manual sync policy on purpose: even after this file moves to apps/, nothing
-# rolls out until someone clicks Sync.
-#
-# Enable steps: docs/enable-later.md.
+# Enable/verify steps: docs/enable-later.md.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -69,6 +64,11 @@ spec:
       jqPathExpressions:
         - .spec.caBundle
   syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
     syncOptions:
       - CreateNamespace=true
       - ServerSideApply=true
+      # Keep cainjector's caBundle out of Argo's applies, not just its diff.
+      - RespectIgnoreDifferences=true
