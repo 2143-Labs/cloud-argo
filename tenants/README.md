@@ -22,7 +22,7 @@ not rename it to .yaml.
 |`limitRange`|no|`default`, `defaultRequest` and `max` CPU/memory. Keep `max` below `quota.limitsCpu`/`limitsMemory`.|
 |`runtimeClass`|no|Must be `gvisor` (the default). Any other value fails the render.|
 |`homeAllowed`|no|Must be `false`. A `true` fails the render: the home node never runs tenant code.|
-|`hostnames`|no|Reviewed public names, each with its own HTTP-01 certificate. Add the DNS record first. With an empty list and `wildcardTLS: false` no Gateway is created - a tenant with no ingress is valid.|
+|`hostnames`|no|Reviewed public names, each with its own HTTP-01 certificate. Names under `cloud.2143.me` resolve through the platform wildcard record (docs/tenancy.md, step 2). With an empty list and `wildcardTLS: false` no Gateway is created - a tenant with no ingress is valid.|
 |`wildcardTLS`|no|Serve `*.<tenant>.cloud.2143.me`. Needs DNS-01; off by default (docs/enable-later.md).|
 |`domain`|no|Default `cloud.2143.me`.|
 |`openbao`|no|Defaults point at `openbao-active.openbao.svc:8200`, KV mount `kv`, auth mount `kubernetes`, role `eso`, CA ConfigMap `openbao-ca`.|
@@ -81,8 +81,9 @@ The full procedure, including the Pocket ID group, the OpenBao namespace, the
 tailnet join and the kubeconfig, is in `docs/tenancy.md`. In short:
 
 1. Create the Pocket ID group `tenant-<name>` and add the friend.
-2. Add the DNS record for each hostname (`*.<tenant>.cloud.2143.me` for a
-   wildcard, or the exact name) pointing at both cloud edge IPs.
+2. Check that each hostname resolves to both cloud edge IPs
+   (`dig +short @ns1.desec.io <hostname>`); the platform wildcard
+   `*.cloud.2143.me` covers every name below it.
 3. Add `tenants/<name>.yaml` from the example above, open a PR, let it merge.
 4. Run `scripts/bao-tenant.sh <name>` (operator, with an OpenBao token).
 5. Run `scripts/verify-tenant.sh <name>`; every check must pass.

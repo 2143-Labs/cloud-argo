@@ -1,0 +1,39 @@
+# The canary tenant: a platform-owned slice used to prove the tenancy design
+# end to end (scripts/verify-tenant.sh canary --edge). Its workload is
+# examples/canary in this repository; no friend is a member of tenant-canary.
+# Contract: tenants/README.md.
+tenant: canary
+oidcGroup: tenant-canary
+repos:
+  - https://github.com/2143-Labs/cloud-argo.git
+namespaces: [web]
+quota:
+  cpu: "2"
+  memory: 4Gi
+  limitsCpu: "4"
+  limitsMemory: 8Gi
+  storage: 20Gi
+  pvcs: "4"
+  pods: "30"
+  services: "10"
+  deployments: "20"
+  statefulsets: "5"
+  jobs: "20"
+  cronjobs: "5"
+  configmaps: "50"
+  secrets: "50"
+limitRange:
+  default:
+    cpu: 500m
+    memory: 512Mi
+  defaultRequest:
+    cpu: 100m
+    memory: 128Mi
+  max:
+    cpu: "2"
+    memory: 2Gi
+runtimeClass: gvisor
+homeAllowed: false
+hostnames:
+  - echo.canary.cloud.2143.me
+wildcardTLS: false
