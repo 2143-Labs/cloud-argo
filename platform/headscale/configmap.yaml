@@ -80,6 +80,11 @@ data:
       # kube.cloud.2143.me as a --tls-san. The addresses are fixed once a node
       # has registered (allocation: sequential); a re-registered node gets a
       # new one, so check `headscale nodes list` after reinstalling either.
+      #
+      # Not a failover pair: the client's MagicDNS resolver answers only the
+      # first IPv4 record (tailscale net/dns/resolver/tsdns.go, resolveLocal),
+      # so every client uses plat-nyc. With plat-nyc down, delete its record
+      # and bump config-revision; plat-bos then answers.
       extra_records:
         - name: kube.cloud.2143.me
           type: A
