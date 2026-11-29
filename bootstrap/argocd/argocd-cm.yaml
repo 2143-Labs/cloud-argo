@@ -1,10 +1,6 @@
 # argocd-cm. Part of the bootstrap kustomization (applied once by hand, then
 # reconciled by the `argocd` Application); the vendored install.yaml
 # deliberately does not contain this object.
-#
-# SSO (oidc.config, admin.enabled: "false") is staged in
-# platform/argocd-sso/argocd-cm-oidc.yaml and is merged in when the pending app
-# is enabled - see docs/enable-later.md.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -16,9 +12,20 @@ metadata:
 data:
   # Public URL. Reached only through the SSO-gated route in apps-pending/.
   url: https://argo.cloud.2143.me
-  # Local admin stays on until the OIDC login is proven; it is the break-glass
-  # account. The pending SSO app flips this to "false".
-  admin.enabled: "true"
+  # Local admin is off: login is Pocket ID only (client cloud-argocd; the
+  # secret comes from OpenBao through Secret argocd-oidc, platform/argocd-sso).
+  # Break-glass is the platform-admin kubeconfig.
+  admin.enabled: "false"
+  oidc.config: |
+    name: 2143.me
+    issuer: https://au.2143.me
+    clientID: b3a1409e-f402-4de7-8f9a-2afd73b5c491
+    clientSecret: $argocd-oidc:clientSecret
+    requestedScopes: ["openid", "profile", "email", "groups"]
+    requestedIDTokenClaims:
+      groups:
+        essential: true
+    logoutURL: https://au.2143.me/api/oidc/end-session
 
   # CRDs are large; server-side apply avoids the last-applied annotation and
   # the 262144-byte client-side limit.
