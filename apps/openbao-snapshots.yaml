@@ -1,8 +1,7 @@
-# PENDING, not synced by root: hourly OpenBao raft snapshots to Backblaze B2.
+# Hourly OpenBao raft snapshots to Backblaze B2.
 #
 # Needs the B2 application key in OpenBao at platform/openbao/b2-snapshots and
-# the kubernetes-auth role `openbao-snapshot` (scripts/bao-bootstrap.sh). Until
-# both exist the CronJob would fail every hour, so it ships disabled.
+# the kubernetes-auth role `openbao-snapshot` (scripts/bao-bootstrap.sh).
 #
 # It lives beside the OpenBao namespace, not inside the OpenBao release: the
 # agent is a plain CronJob and must not inherit the chart's lifecycle.
@@ -25,5 +24,8 @@ spec:
     server: https://kubernetes.default.svc
     namespace: openbao
   syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
     syncOptions:
       - ServerSideApply=true
