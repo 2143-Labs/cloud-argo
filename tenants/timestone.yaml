@@ -1,0 +1,39 @@
+# Tenant timestone. Members are the Pocket ID group tenant-timestone-admin;
+# manifests come from 2143-Labs/tenant-timestone. Contract: tenants/README.md.
+tenant: timestone
+oidcGroup: tenant-timestone-admin
+repos:
+  - https://github.com/2143-Labs/tenant-timestone.git
+namespaces: [web]
+quota:
+  cpu: "6"
+  memory: 8Gi
+  limitsCpu: "8"
+  limitsMemory: 12Gi
+  storage: 20Gi
+  pvcs: "6"
+  pods: "40"
+  services: "20"
+  deployments: "20"
+  statefulsets: "10"
+  jobs: "20"
+  cronjobs: "10"
+  configmaps: "50"
+  secrets: "50"
+limitRange:
+  default:
+    cpu: 500m
+    memory: 512Mi
+  defaultRequest:
+    cpu: 100m
+    memory: 128Mi
+  # plat-bos has 4 allocatable CPUs, so no container can use more than that.
+  max:
+    cpu: "4"
+    memory: 8Gi
+runtimeClass: gvisor
+homeAllowed: false
+hostnames: []
+# *.timestone.cloud.2143.me (deSEC: explicit wildcard A record, and the
+# cert-manager token may write _acme-challenge.timestone.cloud TXT).
+wildcardTLS: true

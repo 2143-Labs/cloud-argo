@@ -127,6 +127,8 @@ data:
       # ACL below is what limits what those devices can reach.
       allowed_groups:
         - platform-admins
+        - tenant-timestone-admin
+        - tenant-ewan-admin
   # HuJSON policy (policy.mode: file above). Only explicit accepts exist:
   # headscale has no implicit self-access, so a group that is not named as a
   # `src` cannot open any connection.
@@ -140,7 +142,12 @@ data:
         // Pocket ID email here and the group to allowed_groups above. The empty
         // template below is intentional: an empty group matches nobody, so it
         // is safe to keep in git.
-        "group:tenant-canary": []
+        "group:tenant-canary": [],
+        // Filled with each member's headscale user (their Pocket ID email, as
+        // `headscale users list` shows it) after their first tailnet login;
+        // until then they can join but reach nothing.
+        "group:tenant-timestone": [],
+        "group:tenant-ewan": []
       },
       "tagOwners": {
         // Only admins may tag a node as a control-plane API endpoint. A tenant
@@ -163,6 +170,16 @@ data:
         {
           "action": "accept",
           "src": ["group:tenant-canary"],
+          "dst": ["tag:kube-api:6443"]
+        },
+        {
+          "action": "accept",
+          "src": ["group:tenant-timestone"],
+          "dst": ["tag:kube-api:6443"]
+        },
+        {
+          "action": "accept",
+          "src": ["group:tenant-ewan"],
           "dst": ["tag:kube-api:6443"]
         }
       ]

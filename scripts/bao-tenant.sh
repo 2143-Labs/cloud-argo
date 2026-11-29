@@ -10,6 +10,11 @@
 # BAO_TOKEN, BAO_OIDC_CLIENT_ID and BAO_OIDC_CLIENT_SECRET may be supplied as
 # environment variables to skip the prompts.
 #
+# An optional second argument names the Pocket ID group whose members get the
+# tenant's OIDC role; it must match `oidcGroup` in tenants/<tenant>.yaml and
+# defaults to tenant-<tenant>:
+#   sh /tmp/bao-tenant.sh timestone tenant-timestone-admin
+#
 # The tenant gets an OpenBao *namespace* `t-<tenant>` (OpenBao native, since
 # 2.3) containing:
 #   * KV v2 mount `kv/`
@@ -23,12 +28,18 @@
 set -euo pipefail
 
 if [ $# -lt 1 ] || [ -z "${1:-}" ]; then
-  echo "usage: bao-tenant.sh <tenant>" >&2
+  echo "usage: bao-tenant.sh <tenant> [pocket-id-group]" >&2
   exit 2
 fi
 TENANT="$1"
 if ! printf '%s' "$TENANT" | grep -Eq '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$'; then
   echo "error: tenant must match ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$" >&2
+  exit 2
+fi
+
+GROUP="${2:-tenant-${TENANT}}"
+if ! printf '%s' "$GROUP" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9_.-]*$'; then
+  echo "error: group must match ^[A-Za-z0-9][A-Za-z0-9_.-]*$" >&2
   exit 2
 fi
 
@@ -199,7 +210,7 @@ bao write auth/oidc/role/tenant - >/dev/null <<ROLE
   "groups_claim": "groups",
   "oidc_scopes": ["openid", "profile", "email", "groups"],
   "bound_audiences": ["${BAO_OIDC_CLIENT_ID}"],
-  "bound_claims": {"groups": ["tenant-${TENANT}"]},
+  "bound_claims": {"groups": ["${GROUP}"]},
   "allowed_redirect_uris": [
     "https://bao.cloud.2143.me/v1/${BAO_NS}/auth/oidc/oidc/callback",
     "https://bao.cloud.2143.me/ui/vault/auth/oidc/oidc/callback",
@@ -209,12 +220,12 @@ bao write auth/oidc/role/tenant - >/dev/null <<ROLE
   "token_ttl": "1h"
 }
 ROLE
-say "auth oidc/role/tenant: written (group tenant-${TENANT} -> tenant-admin)"
+say "auth oidc/role/tenant: written (group ${GROUP} -> tenant-admin)"
 
 cat <<EOF
 
 Tenant ${TENANT} is configured. Remaining owner steps:
-  1. Pocket ID: add the member to group tenant-${TENANT}, and register these
+  1. Pocket ID: add the member to group ${GROUP}, and register these
      redirect URIs on the cloud-openbao client:
        https://bao.cloud.2143.me/v1/${BAO_NS}/auth/oidc/oidc/callback
        https://bao.cloud.2143.me/ui/vault/auth/oidc/oidc/callback

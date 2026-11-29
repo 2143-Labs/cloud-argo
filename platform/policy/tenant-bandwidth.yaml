@@ -1,0 +1,50 @@
+# Per-pod bandwidth caps for tenants that have one.
+#
+# The tenant chart labels a workload namespace 2143.me/bandwidth=<rate> when
+# the tenant file sets `bandwidth` (e.g. 250M). Every pod created there gets
+# kubernetes.io/ingress-bandwidth and kubernetes.io/egress-bandwidth set to that
+# rate. containerd hands the annotations to the CNI chain, whose bandwidth
+# plugin (k3s ships flannel -> portmap -> bandwidth) shapes the pod's host-side
+# veth, so the cap holds under gVisor too.
+#
+# The mutation always overwrites: a pod that asks for a higher rate, or for
+# none, still gets the namespace's rate. Tenants cannot label namespaces, so
+# the rate stays the platform's. It is a per-pod cap, not a tenant total.
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: tenant-bandwidth
+spec:
+  failurePolicy: Fail
+  reinvocationPolicy: Never
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+    namespaceSelector:
+      matchExpressions:
+        - key: 2143.me/tenant
+          operator: Exists
+        - key: 2143.me/bandwidth
+          operator: Exists
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          Object{
+            metadata: Object.metadata{
+              annotations: {
+                "kubernetes.io/ingress-bandwidth": namespaceObject.metadata.labels["2143.me/bandwidth"],
+                "kubernetes.io/egress-bandwidth": namespaceObject.metadata.labels["2143.me/bandwidth"]
+              }
+            }
+          }
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: tenant-bandwidth
+spec:
+  policyName: tenant-bandwidth

@@ -22,6 +22,7 @@ not rename it to .yaml.
 |`limitRange`|no|`default`, `defaultRequest` and `max` CPU/memory. Keep `max` below `quota.limitsCpu`/`limitsMemory`.|
 |`runtimeClass`|no|Must be `gvisor` (the default). Any other value fails the render.|
 |`homeAllowed`|no|Must be `false`. A `true` fails the render: the home node never runs tenant code.|
+|`bandwidth`|no|Per-pod cap in and out, e.g. `250M`. Empty (the default) means none. Enforced by `platform/policy/tenant-bandwidth.yaml`; it is per pod, not a tenant total.|
 |`hostnames`|no|Reviewed public names, each with its own HTTP-01 certificate. Names under `cloud.2143.me` resolve through the platform wildcard record (docs/tenancy.md, step 2). With an empty list and `wildcardTLS: false` no Gateway is created - a tenant with no ingress is valid.|
 |`wildcardTLS`|no|Serve `*.<tenant>.cloud.2143.me`. Needs DNS-01; off by default (docs/enable-later.md).|
 |`domain`|no|Default `cloud.2143.me`.|
