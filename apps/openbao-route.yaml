@@ -1,10 +1,8 @@
-# PENDING, not synced by root: the public OpenBao UI/API on bao.cloud.2143.me.
+# The public OpenBao UI/API on bao.cloud.2143.me. Enabled once OIDC login
+# (Pocket ID client cloud-openbao, role default -> platform-admin) worked and
+# the bootstrap root token was revoked, so no long-lived token protects it.
 #
-# OpenBao must not be reachable before OIDC auth works and the local root token
-# is revoked, otherwise only the root token protects it. Manual sync policy on
-# purpose, like every apps-pending Application.
-#
-# Enable steps: docs/enable-later.md (and docs/openbao.md for the CA).
+# Details: docs/enable-later.md (and docs/openbao.md for the CA).
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -32,5 +30,8 @@ spec:
         - .spec.parentRefs[].kind
         - .spec.rules[].backendRefs[].weight
   syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
     syncOptions:
       - ServerSideApply=true

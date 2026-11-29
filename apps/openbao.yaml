@@ -3,8 +3,8 @@
 # Three raft voters, one per node (plat-home included, hence the namespace
 # label and the toleration). Internal TLS comes from cert-manager; the seal key
 # is a hostPath file from agenix on each node, never a Kubernetes Secret. There
-# is deliberately no public route here - the UI/API route ships in
-# apps-pending/openbao-route.yaml and must not exist before OIDC auth is proven.
+# is deliberately no public route here - the UI/API route is its own
+# Application (apps/openbao-route.yaml), enabled only after OIDC auth was proven.
 #
 # The namespace is a plain manifest rather than CreateNamespace because it must
 # carry 2143.me/home-allowed=true for the VAP that gates home-node tolerations.
