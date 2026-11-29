@@ -28,5 +28,6 @@ spec:
             type: PathPrefix
             value: /
       backendRefs:
+        # The Service port, not the container's 8080.
         - name: echo
-          port: 8080
+          port: 80
