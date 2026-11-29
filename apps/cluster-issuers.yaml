@@ -3,8 +3,8 @@
 # through the platform Gateway's `http` listener, so no DNS credentials are
 # needed for the first certificates.
 #
-# dns01 (deSEC webhook) is a later, secret-dependent issuer and lives in
-# apps-pending until the token is in OpenBao.
+# dns01 (deSEC webhook) needs a token from OpenBao, so it is a separate
+# Application, apps/cluster-issuers-dns01.yaml.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:

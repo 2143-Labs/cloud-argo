@@ -3,8 +3,8 @@
 # The two ACME issuers solve HTTP-01 through the platform Gateway's `http`
 # listener: cert-manager creates a temporary HTTPRoute for each challenge. That
 # is the only path that needs no credential, so it is what bootstraps the
-# platform. The DNS-01 issuer (deSEC webhook) needs a token from OpenBao and
-# ships in apps-pending later.
+# platform. The DNS-01 issuers (deSEC webhook) need a token from OpenBao and
+# are their own Application, apps/cluster-issuers-dns01.yaml.
 #
 # `selfsigned` exists for internal CAs (OpenBao's own CA chain) where no ACME
 # involvement is wanted.

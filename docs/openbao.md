@@ -2,18 +2,19 @@
 
 OpenBao is the platform's secret store: three raft voters (one per node,
 `plat-home` included), internal TLS from cert-manager, static auto-unseal from a
-file on each node, and no public endpoint until OIDC is proven. External Secrets
-reads from it; nothing else does.
+file on each node, and a public endpoint (`bao.cloud.2143.me`) behind OIDC.
+External Secrets reads from it; people log in through Pocket ID.
 
 | Piece | Where |
 |---|---|
 | Application | `apps/openbao.yaml` (chart 0.30.8, image `quay.io/openbao/openbao:2.6.2`) |
 | Values | `platform/openbao/values.yaml` |
 | Namespace | `platform/openbao/namespace/namespace.yaml` (label `2143.me/home-allowed=true`) |
-| Public route (pending) | `apps-pending/openbao-route.yaml`, `platform/openbao-route/` |
+| Public route | `apps/openbao-route.yaml`, `platform/openbao-route/` |
 | Bootstrap script | `scripts/bao-bootstrap.sh` |
 | Tenant script | `scripts/bao-tenant.sh` |
-| Snapshot agent (pending) | `apps-pending/openbao-snapshots.yaml`, `platform/openbao-snapshots/` |
+| Snapshot CronJob | `apps/openbao-snapshots.yaml`, `platform/openbao-snapshots/` |
+| Seed script | `scripts/bao-seed-platform.sh` |
 | ESO contract | `platform/external-secrets/README.md` |
 
 ## Certificates
@@ -86,8 +87,8 @@ trailing newline a hand-typed `bao kv put key=-` would keep.
 | Path (KV v2, under `platform/`) | Keys | Used by |
 |---|---|---|
 | `platform/cert-manager/desec` | `token` | deSEC DNS-01 ClusterIssuer (wave 2) |
-| `platform/argocd/oidc` | `clientSecret` | Argo CD SSO (`apps-pending/argocd-sso.yaml`) |
-| `platform/headscale/oidc` | `clientSecret` | headscale OIDC (`apps-pending/headscale.yaml`) |
+| `platform/argocd/oidc` | `clientSecret` | Argo CD SSO (`apps/argocd-sso.yaml`) |
+| `platform/headscale/oidc` | `clientSecret` | headscale OIDC (`apps/headscale.yaml`) |
 | `platform/openbao/b2-snapshots` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | hourly raft snapshots |
 | `platform/cnpg-system/b2` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | CNPG/Barman object store |
 
@@ -142,8 +143,8 @@ running cluster. Keep offline copies of the current key.
 
 ## Snapshot restore drill (outline)
 
-Snapshots go to Backblaze B2 hourly (30-day retention) from
-`apps-pending/openbao-snapshots.yaml`.
+Snapshots go to Backblaze B2 hourly at :15 (30-day retention) from
+`apps/openbao-snapshots.yaml`.
 
 1. Fetch one object from `s3://2143-labs-public-argo/openbao/` and verify the
    name matches the expected `bao_<date>-<time>.snapshot`.
@@ -161,33 +162,36 @@ state; wipe their raft data after the restore point is confirmed).
 
 ## Tenants (OpenBao namespaces)
 
-`scripts/bao-tenant.sh <tenant>` creates `t-<tenant>` with KV `kv/`, kubernetes
-auth (role `eso` bound to SA `eso` in `t-<tenant>-*`) and OIDC (role `tenant`
-bound to Pocket ID group `tenant-<tenant>`, policy `tenant-admin` scoped to the
-namespace). It is idempotent and prints the two Pocket ID redirect URIs to
-register. The tenant chart's SecretStores use `provider.namespace: t-<tenant>`,
-`path: kv`, `role: eso`.
+`scripts/bao-tenant.sh <tenant> <group>` creates `t-<tenant>` with KV `kv/`,
+kubernetes auth (role `eso` bound to SA `eso` in `t-<tenant>-*`) and OIDC (role
+`tenant` bound to the Pocket ID group, `tenant-<tenant>-admin` by convention,
+policy `tenant-admin` scoped to the namespace). It is idempotent and prints the
+Pocket ID redirect URIs to register on `cloud-openbao`. The tenant chart's
+SecretStores use `provider.namespace: t-<tenant>`, `path: kv`, `role: eso`. The
+full run, including where the token comes from, is onboarding step 5 in
+`docs/tenancy.md`; removal is `bao namespace delete t-<tenant>` (offboarding
+step 5).
 
-## UNVERIFIED assumptions
+## Assumptions, and what has since been proven
 
-These are implemented from docs/source but not yet exercised on this cluster:
+Proven on this cluster (2026-11-29):
 
-- ESO 2.15.0 `provider.openBao` with `namespace:` (OpenBao namespaces) for
-  tenant stores. The field is in the CRD and namespaces are supported by
-  OpenBao, but the combination is untested here. Fallback: `provider.vault`
-  with the same `namespace` field (same schema).
-- Traefik `ServersTransport.spec.rootCAs` reading `ca.crt` from the
-  cert-manager CA Secret at runtime. The CRD documents `tls.ca` or `ca.crt`;
-  runtime trust is untested.
-- Traefik serving multiple Gateways on entrypoint 9443 (shared assumption with
-  the argocd-sso route).
-- Namespaced OIDC callback URI: the tenant script allows both the
-  namespace-prefixed API path and the root UI path. Verify on the first tenant
-  login (A10) and prune whichever is wrong.
-- `openbao-snapshot-agent:0.4.4` against Backblaze B2 with
-  `S3_BUCKET=%(bucket)s.<endpoint>` (s3cmd `--host-bucket`). Verify one upload.
-- headscale HTTP/2 control traffic through Traefik with
-  `appProtocol: kubernetes.io/h2c`.
-- Static seal `operator init -recovery-*` behaviour matches Vault's auto-unseal
-  flow (OpenBao docs document the static seal; the recovery-share path is the
-  same code path as other auto-seals).
+- ESO `provider.openBao` with `namespace:` works for tenant stores (the canary
+  tenant's SecretStore is Valid).
+- Traefik `ServersTransport.spec.rootCAs` trusts the cert-manager CA Secret at
+  runtime (`https://bao.cloud.2143.me/v1/sys/health` returns 200 through it).
+- Traefik serves several Gateways on entrypoint 9443 (platform, argocd,
+  openbao, headscale and one per tenant are all Programmed).
+- `openbao-snapshot-agent:0.4.4` uploads to B2 (`bao_<date>-<time>.snapshot`
+  objects under `openbao/` every hour).
+- headscale's Service has no `appProtocol`: tailscale clients upgrade
+  `POST /ts2021` over HTTP/1.1, which an h2c backend cannot carry.
+- Static seal init with recovery shares, and auto-unseal after a pod restart.
+
+Still unverified:
+
+- Which namespaced OIDC callback URI a tenant login actually uses. The script
+  allows both the namespace-prefixed API path and the root UI path. The first
+  friend login decides it; then prune the unused one from the script and from
+  `cloud-openbao`.
+- A restore drill from a B2 snapshot (outline above).

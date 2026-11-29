@@ -8,8 +8,8 @@
 #   kubectl -n openbao get secret openbao-ca -o jsonpath='{.data.ca\.crt}' | base64 -d
 #
 # Rotation is described in platform/external-secrets/README.md ("How the CA
-# reaches a namespace"). The SSO Application still ships in apps-pending/ for
-# its other prerequisites (docs/enable-later.md).
+# reaches a namespace"). The SSO Application is apps/argocd-sso.yaml; how it
+# was enabled is in docs/enable-later.md.
 apiVersion: v1
 kind: ConfigMap
 metadata:
