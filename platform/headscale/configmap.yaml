@@ -75,10 +75,18 @@ data:
           - 2606:4700:4700::1001
       split: {}
       search_domains: []
-      # A9 adds kube.cloud.2143.me here: one A record per tagged node
-      # (plat-bos, plat-nyc), values from `headscale nodes list` once they have
-      # joined. Empty until then, so no client ever receives a bogus record.
-      extra_records: []
+      # The platform API for tailnet clients, one A record per tag:kube-api
+      # node (dotfiles nixos/platform/tailnet.nix). k3s carries
+      # kube.cloud.2143.me as a --tls-san. The addresses are fixed once a node
+      # has registered (allocation: sequential); a re-registered node gets a
+      # new one, so check `headscale nodes list` after reinstalling either.
+      extra_records:
+        - name: kube.cloud.2143.me
+          type: A
+          value: 100.64.0.1 # plat-nyc
+        - name: kube.cloud.2143.me
+          type: A
+          value: 100.64.0.2 # plat-bos
 
     unix_socket: /var/run/headscale/headscale.sock
     unix_socket_permission: "0770"
