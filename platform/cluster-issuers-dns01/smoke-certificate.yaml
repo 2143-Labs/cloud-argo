@@ -1,0 +1,17 @@
+# TEMPORARY: proves DNS-01 through deSEC end to end. `*.cloud.2143.me` is the
+# exact name a tenant requests with wildcardTLS; the staging issuer keeps a
+# failure out of the production rate limit. Delete this file once the
+# Certificate has been Ready (prune removes it; the Secret is removed by hand
+# or left to expire, it holds an untrusted staging certificate).
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: dns01-smoke
+  namespace: cert-manager
+spec:
+  secretName: dns01-smoke-tls
+  dnsNames:
+    - "*.cloud.2143.me"
+  issuerRef:
+    name: letsencrypt-staging-dns01
+    kind: ClusterIssuer
