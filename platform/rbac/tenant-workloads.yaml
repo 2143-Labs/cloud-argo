@@ -1,0 +1,73 @@
+# What a tenant may do inside its own namespaces. Capsule binds it to the
+# tenant owner group in every tenant namespace (Tenant spec.owners), and to the
+# tenant's Argo deployer ServiceAccount (spec.additionalRoleBindings).
+# No aggregation labels: nothing else may widen it by aggregation.
+#
+# Deliberately absent:
+#   * NetworkPolicy writes: the baseline policies are the isolation boundary;
+#   * cert-manager kinds: a tenant Certificate or Issuer could solve ACME for
+#     names it does not own, and the gateway shim already issues its wildcard;
+#   * EndpointSlice and Endpoints writes: a hand-made slice can point a
+#     Service at any address, including other tenants and the nodes;
+#   * SecretStore writes and ESO generators: the replicated SecretStore is the
+#     only path to OpenBao;
+#   * DaemonSets and resource.k8s.io (devices): no per-node or device access;
+#   * CNPG: CNPG in tenant namespaces is separate work.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: tenant-workloads
+rules:
+  - apiGroups: [""]
+    resources: [pods, services, configmaps, secrets, persistentvolumeclaims, serviceaccounts]
+    verbs: [get, list, watch, create, update, patch, delete, deletecollection]
+  - apiGroups: [""]
+    resources: [pods/exec, pods/portforward, pods/attach]
+    verbs: [get, create]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [events, resourcequotas, limitranges, endpoints]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, replicasets]
+    verbs: [get, list, watch, create, update, patch, delete, deletecollection]
+  - apiGroups: [apps]
+    resources: [controllerrevisions]
+    verbs: [get, list, watch]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: [get, list, watch, create, update, patch, delete, deletecollection]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: [get, list, watch, create, update, patch, delete, deletecollection]
+  - apiGroups: [policy]
+    resources: [poddisruptionbudgets]
+    verbs: [get, list, watch, create, update, patch, delete, deletecollection]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [get, list, watch]
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [get, list, watch]
+  - apiGroups: [gateway.networking.k8s.io]
+    resources: [httproutes, grpcroutes]
+    verbs: [get, list, watch, create, update, patch, delete, deletecollection]
+  - apiGroups: [gateway.networking.k8s.io]
+    resources: [gateways]
+    verbs: [get, list, watch]
+  # Escalation prevention keeps any binding a tenant makes within the rights
+  # the tenant already holds.
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles, rolebindings]
+    verbs: [get, list, watch, create, update, patch, delete, deletecollection]
+  - apiGroups: [external-secrets.io]
+    resources: [externalsecrets]
+    verbs: [get, list, watch, create, update, patch, delete, deletecollection]
+  - apiGroups: [external-secrets.io]
+    resources: [secretstores]
+    verbs: [get, list, watch]
+  - apiGroups: [metrics.k8s.io]
+    resources: [pods]
+    verbs: [get, list]

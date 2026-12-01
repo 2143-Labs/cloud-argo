@@ -22,9 +22,17 @@ spec:
     - https://cloudnative-pg.github.io/charts
     # deSEC DNS-01 webhook, read at a pinned commit from its git repo.
     - https://github.com/2143-Labs/cert-manager-webhook-desec.git
+    - https://projectcapsule.github.io/charts
   destinations:
     - server: https://kubernetes.default.svc
       namespace: "*"
+  # Sync impersonation (argocd-cm application.sync.impersonation.enabled):
+  # platform Applications keep syncing as Argo's own controller identity.
+  # Keep this entry last; first match wins.
+  destinationServiceAccounts:
+    - server: https://kubernetes.default.svc
+      namespace: "*"
+      defaultServiceAccount: argocd:argocd-application-controller
   # Platform components need cluster-scoped objects (CRDs, GatewayClass,
   # ClusterIssuers, ClusterRoles, RuntimeClass, admission policies).
   clusterResourceWhitelist:

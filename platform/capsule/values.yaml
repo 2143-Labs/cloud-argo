@@ -1,0 +1,88 @@
+# Capsule 0.15.2 (apps/capsule.yaml): tenant namespaces, tenant-wide quotas
+# and replication of the protected per-namespace baseline. gVisor and the
+# pod/namespace guards stay native admission policies in platform/policy;
+# Capsule is a second lock, not the primary one.
+
+# The CRDs are rendered inline as ordinary manifests, with the chart's
+# patches applied (conversion webhook and cert-manager CA injection for
+# Tenant and CapsuleConfiguration); the plain copies in crds/ lack them.
+# apps/capsule.yaml sets skipCrds so those plain copies are not applied a
+# second time.
+crds:
+  install: true
+  inline: true
+
+replicaCount: 2
+priorityClassName: system-cluster-critical
+nodeSelector:
+  2143.me/site: cloud
+# Preferred, not required: with 2 replicas on 2 cloud nodes, a required rule
+# would leave a rolling update's surge pod unschedulable.
+affinity:
+  podAntiAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        podAffinityTerm:
+          topologyKey: kubernetes.io/hostname
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: capsule
+              app.kubernetes.io/instance: capsule
+
+manager:
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 512Mi}
+  options:
+    forceTenantPrefix: true
+    # t-<t>-argo holds the tenant's Applications and the deployer
+    # ServiceAccount; the tenant chart owns it and tenants may not delete it.
+    protectedNamespaceRegex: "^t-[a-z0-9]+-argo$"
+    # Every tenant owner group. Onboarding a tenant adds one line here.
+    users:
+      - {kind: Group, name: "oidc:tenant-canary"}
+      - {kind: Group, name: "oidc:tenant-timestone-admin"}
+      - {kind: Group, name: "oidc:tenant-ewan-admin"}
+
+webhooks:
+  hooks:
+    namespaces:
+      # Only tenant requesters go through Capsule's namespace webhook. If
+      # Capsule is down, only tenant namespace operations fail, not every
+      # namespace write in the cluster (platform apps, CreateNamespace=true).
+      matchConditions:
+        - name: tenant-requests-only
+          expression: "request.userInfo.groups.exists(g, g.startsWith('oidc:tenant-'))"
+
+# capsule-proxy lets tenants run `kubectl get ns` and see only their own
+# namespaces. NodePort 30901 is reachable only from the tailnet: the k3s flag
+# kube-proxy nodeport-addresses (dotfiles nixos/platform/k3s.nix) binds
+# NodePorts to tailnet addresses only, and the headscale ACL
+# (platform/headscale/configmap.yaml) decides which tailnet users reach it.
+proxy:
+  enabled: true
+  # skipCrds also skips capsule-proxy's crds/ directory, so its two CRDs
+  # (ProxySetting, GlobalProxySettings) come from the subchart's own
+  # install Job, which Argo runs as a PreSync hook.
+  crds:
+    install: true
+  nodeSelector:
+    2143.me/site: cloud
+  service:
+    type: NodePort
+    port: 9001
+    nodePort: 30901
+  certManager:
+    certificate:
+      dnsNames: ["kube.cloud.2143.me"]
+
+extraManifests:
+  - apiVersion: policy/v1
+    kind: PodDisruptionBudget
+    metadata: {name: capsule, namespace: capsule-system}
+    spec:
+      minAvailable: 1
+      selector:
+        matchLabels:
+          app.kubernetes.io/name: capsule
+          app.kubernetes.io/instance: capsule

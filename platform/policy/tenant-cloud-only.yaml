@@ -1,0 +1,36 @@
+# Keep every tenant pod on the cloud nodes.
+#
+# The cloud nodes carry the gVisor (runsc) handler, so a tenant pod never sits
+# Pending with "RuntimeHandler not supported", and tenants stay off plat-home
+# until egress from plat-home is designed. The mutation overwrites only the
+# 2143.me/site key of spec.nodeSelector; the tenant's other keys survive.
+# tenant-no-host.yaml refuses spec.nodeName, which would skip the scheduler.
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: tenant-cloud-only
+spec:
+  failurePolicy: Fail
+  reinvocationPolicy: Never
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+    namespaceSelector:
+      matchExpressions:
+        - key: 2143.me/tenant
+          operator: Exists
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          Object{ spec: Object.spec{ nodeSelector: {"2143.me/site": "cloud"} } }
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: tenant-cloud-only
+spec:
+  policyName: tenant-cloud-only
