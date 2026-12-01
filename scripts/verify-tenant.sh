@@ -611,8 +611,17 @@ else
       timeout 6 nc -w 4 "$1" "$2" >/dev/null 2>&1
   }
 
+  # kube-router programs a new pod's policy chains a few seconds after the pod
+  # starts, and the namespace here is brand new. Give it up to 30 s and report
+  # how long it took; still open after that is a failure.
+  waited=0
+  while connected 10.43.0.1 443 && [ "$waited" -lt 30 ]; do
+    sleep 3; waited=$((waited + 3))
+  done
   if connected 10.43.0.1 443; then
-    bad "tenant pod can reach the API server (10.43.0.1:443)"
+    bad "tenant pod can reach the API server (10.43.0.1:443) after ${waited}s"
+  elif [ "$waited" -gt 0 ]; then
+    ok "tenant pod cannot reach the API server (10.43.0.1:443); policy enforced after about ${waited}s"
   else
     ok "tenant pod cannot reach the API server (10.43.0.1:443)"
   fi
@@ -678,10 +687,12 @@ else
   else
     bad "AppProject $TENANT does not allow t-$TENANT-* (destinations: $(printf '%s' "$dests" | tr '\n' ' '))"
   fi
-  if printf '%s\n' "$dests" | grep -qxF "!t-$TENANT-argo"; then
-    ok "AppProject $TENANT denies its own Argo namespace t-$TENANT-argo"
+  # Argo reads a negated destination ("!x") as "every namespace but x", so a
+  # second entry would widen the project to the whole cluster.
+  if [ "$(printf '%s\n' "$dests" | grep -c .)" -eq 1 ]; then
+    ok "AppProject $TENANT has t-$TENANT-* as its only destination"
   else
-    bad "AppProject $TENANT does not exclude t-$TENANT-argo (destinations: $(printf '%s' "$dests" | tr '\n' ' '))"
+    bad "AppProject $TENANT has extra destinations: $(printf '%s' "$dests" | tr '\n' ' ')"
   fi
 
   repo="$(kc -n argocd get appproject "$TENANT" -o jsonpath='{.spec.sourceRepos[0]}')"

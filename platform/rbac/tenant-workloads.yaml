@@ -30,6 +30,12 @@ rules:
   - apiGroups: [""]
     resources: [events, resourcequotas, limitranges, endpoints]
     verbs: [get, list, watch]
+  # Bound by a RoleBinding, this reads only the Namespace object of the
+  # namespace the binding lives in (kubectl get/describe/label ns <own>).
+  # Listing namespaces goes through capsule-proxy.
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [get]
   - apiGroups: [apps]
     resources: [deployments, statefulsets, replicasets]
     verbs: [get, list, watch, create, update, patch, delete, deletecollection]
