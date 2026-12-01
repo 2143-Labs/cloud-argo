@@ -249,7 +249,8 @@ The script creates the OpenBao namespace `t-<t>` with:
 - the KV v2 mount `kv/`;
 - `kubernetes` auth with the role `eso` (read-only on `kv/*`, bound to ServiceAccount `eso` in
   `t-<t>-*`);
-- OIDC with the role `tenant` for the group.
+- OIDC with the role `tenant` for the group, whose policy `tenant-admin` reads and writes `kv/`
+  and nothing else. Auth methods, roles, policies and mounts stay owner-only.
 
 It is idempotent, and it ends with
 `auth oidc/role/tenant: written (group tenant-<t>-admin -> tenant-admin)`. The second argument must
