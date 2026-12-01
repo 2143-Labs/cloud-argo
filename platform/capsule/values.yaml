@@ -72,8 +72,22 @@ proxy:
     type: NodePort
     port: 9001
     nodePort: 30901
+  # Serving certificate from Let's Encrypt instead of the chart's self-signed
+  # CA: a tenant kubeconfig then needs no certificate-authority-data, so every
+  # member gets the same file and it survives renewals (the self-signed CA was
+  # a 90-day certificate whose rotation would break every handed-out
+  # kubeconfig). HTTP-01 works because kube.cloud.2143.me is covered by the
+  # public *.cloud.2143.me record, and the solver route lands in
+  # capsule-system, which the platform http listener admits. Tailnet clients
+  # still resolve the name to the tailnet addresses through MagicDNS.
   certManager:
+    issuer:
+      kind: ClusterIssuer
+      name: letsencrypt-http01
     certificate:
+      # Let's Encrypt cannot sign .svc names; nothing in the cluster calls
+      # capsule-proxy over TLS by its Service name.
+      includeInternalServiceNames: false
       dnsNames: ["kube.cloud.2143.me"]
 
 extraManifests:

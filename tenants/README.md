@@ -90,14 +90,13 @@ The procedures are in `docs/tenancy.md`. In short:
 2. For `wildcardTLS`: add the deSEC token policy and the `*.<name>.cloud` record.
 3. One PR: `tenants/<name>.yaml`, the group's `users` line in
    `platform/capsule/values.yaml`, plus the group in headscale's
-   `allowed_groups`, `group:tenant-<name>` and its ACL rule (ports 6443 and
-   30901), and a `config-revision` bump.
+   `allowed_groups` and a `config-revision` bump.
 4. The owner runs `scripts/bao-tenant.sh <name> tenant-<name>-admin` inside
    `openbao-0`.
 5. `scripts/verify-tenant.sh <name> --group tenant-<name>-admin`: every check
    must pass. It creates and deletes its own throwaway namespaces.
-6. After the friend's first `tailscale up`, add their headscale user to the
-   group, then send the kubeconfig.
+6. Members need nothing in git: being in the Pocket ID group is enough. They
+   join the tailnet and use the shared `docs/kubeconfig.yaml`.
 
 Removing this file does **not** remove the tenant (the ApplicationSet is
 `create-update`). Offboarding is the ordered procedure in `docs/tenancy.md`.
