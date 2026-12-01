@@ -5,9 +5,12 @@ be sources, which namespaces may be destinations, and what the tenant may touch
 once a sync starts.
 
   * sourceRepos is an exact-match list, no globs.
-  * destinations is every t-<tenant>-* namespace except t-<tenant>-argo. The
-    tenant cannot point an Application at openbao, argocd or another tenant's
-    namespace, and Argo refuses to sync one that tries.
+  * destinations is t-<tenant>-*. The tenant cannot point an Application at
+    openbao, argocd or another tenant's namespace, and Argo refuses to sync
+    one that tries. There is no "!t-<tenant>-argo" entry: Argo treats a
+    negated destination as "every namespace but this one", which would permit
+    every namespace. t-<tenant>-argo matches the glob, but a sync there runs
+    as the deployer, which has no rights in it.
   * destinationServiceAccounts: syncs run as t-<tenant>-argo:deployer, which
     holds tenant-workloads in every tenant namespace, so a sync can do exactly
     what the tenant can and no more (argocd-cm sync impersonation).
@@ -43,8 +46,6 @@ spec:
   destinations:
     - server: https://kubernetes.default.svc
       namespace: {{ printf "t-%s-*" .Values.tenant | quote }}
-    - server: https://kubernetes.default.svc
-      namespace: {{ printf "!%s" (include "tenant.argoNamespace" .) | quote }}
   destinationServiceAccounts:
     - server: https://kubernetes.default.svc
       namespace: {{ printf "t-%s-*" .Values.tenant | quote }}

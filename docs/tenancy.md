@@ -89,7 +89,7 @@ t-alice-argo    Argo only  platform-owned; Applications and the deployer Service
   of the objects the tenant creates. A ResourceQuota in each namespace draws on that budget, so a
   second namespace shares it instead of getting its own.
 - **Argo:** their own AppProject `<t>`, which may deploy only from the repositories listed in
-  their file and only into `t-<t>-*` except `t-<t>-argo`. ResourceQuota, LimitRange,
+  their file and only into `t-<t>-*`. ResourceQuota, LimitRange,
   NetworkPolicy, Role and RoleBinding are blacklisted: they are the guardrails, and tenants
   create Roles with `kubectl` instead. Applications, which they create with `kubectl` in
   `t-<t>-argo`, sync as the ServiceAccount `t-<t>-argo:deployer`, which holds `tenant-workloads`
