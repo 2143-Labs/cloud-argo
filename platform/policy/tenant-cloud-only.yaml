@@ -4,6 +4,8 @@
 # Pending with "RuntimeHandler not supported", and tenants stay off plat-home
 # until egress from plat-home is designed. The mutation overwrites only the
 # 2143.me/site key of spec.nodeSelector; the tenant's other keys survive.
+# JSONPatch, not ApplyConfiguration: spec.nodeSelector is an atomic map, which
+# an ApplyConfiguration may not mutate.
 # tenant-no-host.yaml refuses spec.nodeName, which would skip the scheduler.
 apiVersion: admissionregistration.k8s.io/v1
 kind: MutatingAdmissionPolicy
@@ -23,10 +25,15 @@ spec:
         - key: 2143.me/tenant
           operator: Exists
   mutations:
-    - patchType: ApplyConfiguration
-      applyConfiguration:
+    - patchType: JSONPatch
+      jsonPatch:
         expression: >-
-          Object{ spec: Object.spec{ nodeSelector: {"2143.me/site": "cloud"} } }
+          has(object.spec.nodeSelector) ?
+          [JSONPatch{op: "add",
+            path: "/spec/nodeSelector/" + jsonpatch.escapeKey("2143.me/site"),
+            value: "cloud"}] :
+          [JSONPatch{op: "add", path: "/spec/nodeSelector",
+            value: {"2143.me/site": "cloud"}}]
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: MutatingAdmissionPolicyBinding
