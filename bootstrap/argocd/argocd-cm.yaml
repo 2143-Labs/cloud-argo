@@ -27,6 +27,14 @@ data:
         essential: true
     logoutURL: https://au.2143.me/api/oidc/end-session
 
+  # Sync impersonation (beta in 3.5). Tenant Applications sync as
+  # t-<t>-argo:deployer, which holds only tenant-workloads in the tenant's
+  # namespaces (charts/tenant appproject.yaml). Platform Applications keep the
+  # controller identity through the `platform` project's catch-all
+  # destinationServiceAccounts entry (projects.yaml). Enforcement stays at its
+  # default (true), so a project with no matching entry fails closed.
+  application.sync.impersonation.enabled: "true"
+
   # CRDs are large; server-side apply avoids the last-applied annotation and
   # the 262144-byte client-side limit.
   resource.customizations: |
