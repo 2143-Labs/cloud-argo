@@ -165,8 +165,16 @@ state; wipe their raft data after the restore point is confirmed).
 `scripts/bao-tenant.sh <tenant> <group>` creates `t-<tenant>` with KV `kv/`,
 kubernetes auth (role `eso` bound to SA `eso` in `t-<tenant>-*`) and OIDC (role
 `tenant` bound to the Pocket ID group, `tenant-<tenant>-admin` by convention,
-policy `tenant-admin` scoped to the namespace). It is idempotent and prints the
-Pocket ID redirect URIs to register on `cloud-openbao`. The tenant chart's
+policy `tenant-admin`). It is idempotent and prints the Pocket ID redirect URIs
+to register on `cloud-openbao`.
+
+`tenant-admin` is an allow-list: read, write, list and delete on `kv/*`, and
+read on `sys/mounts`. Tenants cannot touch auth methods, roles, policies, mounts,
+child namespaces or token creation, even inside their own namespace. With
+`path "*"` a tenant could repoint `auth/kubernetes/config` at its own server
+and collect OpenBao's ServiceAccount token on the next `eso` login. Re-running
+the script rewrites the policy, which is how a namespace created before this
+change is fixed. The tenant chart's
 SecretStores use `provider.namespace: t-<tenant>`, `path: kv`, `role: eso`. The
 full run, including where the token comes from, is onboarding step 5 in
 `docs/tenancy.md`; removal is `bao namespace delete t-<tenant>` (offboarding

@@ -22,7 +22,8 @@
 #     Kubernetes namespace matching `t-<tenant>-*` (glob verified in
 #     internal/builtin/credential/kubernetes/path_login.go: StrListContainsGlob)
 #   * OIDC auth with role `tenant`, bound to Pocket ID group tenant-<tenant>,
-#     whose policy covers that namespace only
+#     whose policy `tenant-admin` reads and writes `kv/` and nothing else:
+#     the auth mounts, roles and policies stay owner-only
 #
 # It is idempotent: re-running rewrites the same objects.
 set -euo pipefail
@@ -190,14 +191,25 @@ CONFIG
 unset BAO_OIDC_CLIENT_SECRET
 say "auth oidc/config: written"
 
-# tenant-admin: full control *inside this namespace* only. OpenBao evaluates
-# the policy against namespaced paths, so "*" cannot reach the root namespace.
+# tenant-admin: the tenant's secrets and nothing else. An allow-list, never
+# path "*": inside its namespace a tenant with "*" could rewrite
+# auth/kubernetes/config to point at its own server, log in as role eso, and
+# receive OpenBao's own ServiceAccount token as the TokenReview bearer; that
+# token may patch the OpenBao pods. So no auth/*, sys/auth*, sys/policies*,
+# sys/policy*, sys/namespaces*, identity/* or auth/token/create*: the mounts,
+# roles and policies this script writes stay owner-only. Token self-service
+# (lookup-self, renew-self, revoke-self) comes from the namespace's default
+# policy. Re-running this script rewrites the policy in place, which is how a
+# namespace created with the old "*" policy is fixed.
 bao policy write tenant-admin - >/dev/null <<'POLICY'
-path "*" {
-  capabilities = ["create", "read", "update", "delete", "list", "patch", "sudo"]
+path "kv/*" {
+  capabilities = ["create", "read", "update", "delete", "list", "patch"]
+}
+path "sys/mounts" {
+  capabilities = ["read"]
 }
 POLICY
-say "policy tenant-admin: written"
+say "policy tenant-admin: written (kv/ only)"
 
 # The exact callback URI for a namespaced OIDC mount is not documented; the
 # namespace-prefixed API path and the root UI path are both allowed so login
