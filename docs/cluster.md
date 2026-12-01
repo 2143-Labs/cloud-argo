@@ -32,7 +32,7 @@ cannot move all three voters to a new minor at once.
 |`wg-plat` mesh|`10.98.1.0/24`, `fd00:98::/64`, UDP 51820|etcd, the API, the kubelet and flannel VXLAN (both address families). No cluster port listens on a public interface.|
 |Pods|`10.42.0.0/16`, `fd42:42:42::/56` (one `/24` and one `/64` per node)|flannel VXLAN over `wg-plat`|
 |Services|`10.43.0.0/16`, `fd42:42:43::/112`|`kube-dns` is `10.43.0.10` and `fd42:42:43::a`|
-|Cloud tailnet|`100.64.0.0/10`, `fd7a:115c:a1e0::/48`|headscale at `net.cloud.2143.me`. The only way friends reach the API.|
+|Cloud tailnet|`100.64.0.0/10`, `fd7a:115c:a1e0::/48`|headscale at `net.cloud.2143.me`. The only way friends reach the API, either directly on 6443 or through capsule-proxy on 30901.|
 
 The cluster has been dual-stack since it was created. k3s cannot change dual-stack or the CIDRs
 afterwards; doing so means rebuilding the cluster.
@@ -52,6 +52,10 @@ of 25 s, and the cloud nodes learn its endpoint from that.
 The API (6443) answers only on `wg-plat`, on `tailscale0`, and on `plat-home`'s LAN address
 for the owner's kubeconfig. The provider panel firewalls are not configured yet; their rules
 must allow the table above.
+
+The only NodePort is capsule-proxy's 30901, on the cloud nodes. k3s runs kube-proxy with
+`nodeport-addresses` limited to the tailnet ranges, so no NodePort answers on a public address or
+on the home LAN; the headscale ACL then decides which tailnet users reach it.
 
 ### The edge, in order
 
@@ -103,7 +107,7 @@ The API server maps `preferred_username` and `groups`, both with the prefix `oid
 |Pocket ID group|Grants|
 |---|---|
 |`platform-admins`|`cluster-admin` (`platform/rbac/platform-admins.yaml`), Argo `role:admin`, OpenBao `platform-admin`, full tailnet|
-|`tenant-<tenant>-admin`|`edit` in `t-<tenant>-*`, Applications in `t-<tenant>-argo`, the tenant's Argo project and OpenBao namespace, and only `tag:kube-api:6443` on the tailnet|
+|`tenant-<tenant>-admin`|`tenant-workloads` (`platform/rbac/tenant-workloads.yaml`) in every namespace it creates, Capsule's `capsule-namespace-deleter` (so it can delete its own namespaces), Applications in `t-<tenant>-argo`, the tenant's Argo project and OpenBao namespace, and `tag:kube-api` on 6443 and 30901 (capsule-proxy) on the tailnet|
 
 Break-glass access is the k3s client-certificate kubeconfig (`platform-admin`), which works without
 Pocket ID.
@@ -120,7 +124,7 @@ Argo CD syncs `apps/` from the `root` Application. Waves run in order:
 |-8|`cert-manager`|
 |-7|`traefik`, `platform-gateway`|
 |-6|`policy`, `platform-rbac`|
-|-5|`cluster-issuers` (selfsigned, HTTP-01)|
+|-5|`capsule`, `cluster-issuers` (selfsigned, HTTP-01)|
 |-4|`openbao`|
 |-3|`external-secrets`|
 |-2, -1|`cnpg`, `cnpg-barman-plugin`|
@@ -128,6 +132,12 @@ Argo CD syncs `apps/` from the `root` Application. Waves run in order:
 |1|`desec-webhook`, `headscale`, `openbao-snapshots`|
 |2|`cluster-issuers-dns01`|
 |5|`whoami`, `tenants` (ApplicationSet: one `tenant-<name>` per `tenants/*.yaml`)|
+
+Capsule and capsule-proxy run on the cloud nodes. Capsule owns tenant namespaces: a tenant creates
+`t-<tenant>-<name>` itself, Capsule refuses more than `maxNamespaces` and enforces one quota across
+all of them, and it replicates the protected baseline (LimitRange, network policies, SecretStore)
+into each namespace. capsule-proxy fronts the API for tenants, so their `kubectl get ns` lists only
+their own namespaces. [tenancy.md](tenancy.md) has the model.
 
 Only namespaces labelled `2143.me/home-allowed=true` may tolerate the home taint. OpenBao is one: it
 runs a raft voter on every node, `plat-home` included. Everything else runs on the cloud nodes.
@@ -172,13 +182,14 @@ runs a raft voter on every node, `plat-home` included. Everything else runs on t
 
 - Tenant pods run only on `plat-bos` and `plat-nyc`: 10 CPU and 28 GiB allocatable in total.
 - Platform pods request about 1.2 CPU of that.
-- Each tenant's quota `requests.cpu` is a reservation ceiling, not usage.
+- Each tenant's quota `requests.cpu` is a reservation ceiling across all its namespaces, not usage.
+  A second namespace shares that budget; it does not add a second one.
 - Before adding a tenant or raising a quota, compare the sum of tenant `requests.cpu` and
-  `requests.memory` with what is unrequested on the two cloud nodes:
+  `requests.memory` with what is unrequested on the two cloud nodes. The tenant budgets are the
+  `quota` blocks in `tenants/*.yaml`, which Capsule mirrors as `GlobalResourceQuota` objects:
 
 ```bash
-kubectl --context platform-admin get resourcequota -A \
-  -o custom-columns=NS:.metadata.namespace,CPU:.spec.hard.requests\\.cpu,MEM:.spec.hard.requests\\.memory
+kubectl --context platform-admin get globalresourcequota -o yaml
 kubectl --context platform-admin describe node plat-bos plat-nyc | grep -A5 'Allocated resources'
 ```
 
@@ -207,13 +218,17 @@ These are invariants. Breaking one needs a written reason in the change that doe
    - the steps [tenancy.md](tenancy.md) names.
 2. **Tenants never run on `plat-home`.** It sits on the home LAN.
    - The taint, the `home-opt-in` policy and `tenant-no-home-label` keep tenants off it.
+   - `tenant-cloud-only` also pins every tenant pod to the cloud nodes, and `tenant-no-host`
+     refuses `spec.nodeName`.
    - A tenant file with `homeAllowed: true` fails to render.
 3. **`plat-home` never joins the tailnet**, and its WAN address is never published. Tailnet peers
    exchange endpoints, so a friend's client would learn the home address.
 4. **Every tenant pod runs under gVisor and PSA `restricted`.** Tenants get no cluster-scoped
-   rights and cannot change their own quota or LimitRange.
+   rights beyond creating and deleting their own namespaces (through Capsule), cannot change their own quota or LimitRange, and cannot change the platform labels on
+   their namespaces (`tenant-namespace-guard`).
 5. **The API is reachable only over the tailnet**, plus the home LAN for the owner, and only with
-   Pocket ID or the break-glass certificate.
+   Pocket ID or the break-glass certificate. capsule-proxy's NodePort 30901 is the same boundary:
+   tailnet addresses only, behind the headscale ACL.
 6. **Secrets stay out of git.** They are read from OpenBao by External Secrets. Never pipe a secret
    through `bao kv put key=-`, because it keeps the trailing newline; use
    `scripts/bao-seed-platform.sh`.

@@ -5,15 +5,21 @@ be sources, which namespaces may be destinations, and what the tenant may touch
 once a sync starts.
 
   * sourceRepos is an exact-match list, no globs.
-  * destinations lists the workload namespaces only. The tenant cannot point an
-    Application at openbao, argocd or another tenant's namespace, and Argo
-    refuses to sync one that tries.
+  * destinations is every t-<tenant>-* namespace except t-<tenant>-argo. The
+    tenant cannot point an Application at openbao, argocd or another tenant's
+    namespace, and Argo refuses to sync one that tries.
+  * destinationServiceAccounts: syncs run as t-<tenant>-argo:deployer, which
+    holds tenant-workloads in every tenant namespace, so a sync can do exactly
+    what the tenant can and no more (argocd-cm sync impersonation).
   * clusterResourceWhitelist is empty: a tenant deploys no cluster-scoped
-    object. The Namespace objects themselves come from the platform-owned
-    tenant chart Application (project platform), not from the tenant.
+    object. The tenant creates its namespaces with kubectl (Capsule), not
+    through Argo.
   * namespaceResourceBlacklist keeps the guardrails that define the slice
     (quota, LimitRange, network policy) out of the tenant's reach, so a sync
-    cannot widen them.
+    cannot widen them. Role and RoleBinding are listed too: Argo v3.5.2 can
+    crash its controller when an impersonated sync is refused on two or more
+    RBAC objects (argo-cd #29436, fixed after 3.5.2); tenants create Roles
+    with kubectl instead.
   * sourceNamespaces is the tenant's Argo namespace. Argo CD's
     apps-in-any-namespace maps Applications there to RBAC objects of the form
     <project>/<namespace>/<application>, which is why the policy lines carry
@@ -35,10 +41,14 @@ spec:
     - {{ . | quote }}
     {{- end }}
   destinations:
-    {{- range $ns := .Values.namespaces }}
     - server: https://kubernetes.default.svc
-      namespace: {{ include "tenant.ns" (dict "root" $ "name" $ns) | quote }}
-    {{- end }}
+      namespace: {{ printf "t-%s-*" .Values.tenant | quote }}
+    - server: https://kubernetes.default.svc
+      namespace: {{ printf "!%s" (include "tenant.argoNamespace" .) | quote }}
+  destinationServiceAccounts:
+    - server: https://kubernetes.default.svc
+      namespace: {{ printf "t-%s-*" .Values.tenant | quote }}
+      defaultServiceAccount: {{ printf "%s:deployer" (include "tenant.argoNamespace" .) | quote }}
   sourceNamespaces:
     - {{ include "tenant.argoNamespace" . | quote }}
   clusterResourceWhitelist: []
@@ -49,6 +59,10 @@ spec:
       kind: LimitRange
     - group: networking.k8s.io
       kind: NetworkPolicy
+    - group: rbac.authorization.k8s.io
+      kind: Role
+    - group: rbac.authorization.k8s.io
+      kind: RoleBinding
   roles:
     - name: admin
       description: {{ printf "Full control of tenant %s Applications" .Values.tenant | quote }}

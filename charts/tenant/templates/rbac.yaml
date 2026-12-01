@@ -1,38 +1,26 @@
 {{- include "tenant.validate" . -}}
 {{- /*
-Human access. ClusterRole `edit` in each workload namespace lets the tenant's
-Pocket ID group create anything namespaced, including Secrets - their own, in
-their own namespaces, which is the intended model. It grants nothing
-cluster-scoped, and `edit` has no rights over ResourceQuota or LimitRange
-because those are aggregated-cluster-admin only, so a tenant can neither raise
-its own quota nor widen a LimitRange.
+Access in the tenant's Argo namespace. Workload-namespace access is not here:
+Capsule binds ClusterRole tenant-workloads (platform/rbac/tenant-workloads.yaml)
+to the tenant group in every namespace the tenant creates (tenant.yaml).
 
-The Argo namespace is different: Applications there are created by the tenant,
-but the policies that govern them (project destinations, source repos,
-gVisor, network policy) are cluster-owned, so the tenant gets Applications and
-nothing else.
+Applications in t-<tenant>-argo are created by the tenant, but the policies
+that govern them (project destinations, source repos, gVisor, network policy)
+are cluster-owned, so the tenant gets Applications and nothing else.
+
+Argo syncs the tenant's Applications as the deployer ServiceAccount below, not
+as its own cluster-admin controller (AppProject destinationServiceAccounts).
+The Tenant's additionalRoleBindings binds tenant-workloads to it in every
+tenant namespace, so a sync can do exactly what the tenant can.
 */}}
-{{- range $ns := .Values.namespaces }}
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
+apiVersion: v1
+kind: ServiceAccount
 metadata:
-  name: tenant-edit
-  namespace: {{ include "tenant.ns" (dict "root" $ "name" $ns) }}
+  name: deployer
+  namespace: {{ include "tenant.argoNamespace" . }}
   labels:
-    {{- include "tenant.labels" $ | nindent 4 }}
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: edit
-subjects:
-  # The kube-apiserver's structured authentication prefixes the groups claim
-  # with oidc:, so the subject is oidc:<group> even though Pocket ID and Argo
-  # CD see the bare group name.
-  - apiGroup: rbac.authorization.k8s.io
-    kind: Group
-    name: {{ printf "oidc:%s" $.Values.oidcGroup | quote }}
+    {{- include "tenant.labels" . | nindent 4 }}
 ---
-{{- end }}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:

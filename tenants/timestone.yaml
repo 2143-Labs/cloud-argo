@@ -4,7 +4,7 @@ tenant: timestone
 oidcGroup: tenant-timestone-admin
 repos:
   - https://github.com/2143-Labs/tenant-timestone.git
-namespaces: [web]
+maxNamespaces: 5
 quota:
   cpu: "6"
   memory: 8Gi

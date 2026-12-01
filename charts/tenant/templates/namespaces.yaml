@@ -1,45 +1,20 @@
 {{- include "tenant.validate" . -}}
 {{- /*
-Namespaces for one tenant. The label 2143.me/tenant is the key the rest of the
-platform reads: the cluster policies (gVisor, host-access, home-label) match on
-it, the tenant NetworkPolicies select each other's namespaces through it, and
-the Gateway only accepts routes from namespaces that carry it.
+The tenant's Argo namespace, t-<tenant>-argo. It holds the tenant's
+Application objects and the deployer ServiceAccount (rbac.yaml). Workload
+namespaces are created by the tenant itself (Capsule, tenant.yaml) and
+labelled by namespace-policy.yaml; this one is platform-owned and Capsule's
+protectedNamespaceRegex stops the tenant from deleting it.
 
-PSA restricted at "latest" is the pod-level floor. Two things it does not
-cover - node tuning, and Services of type NodePort/LoadBalancer - are handled by
-the cluster-wide ValidatingAdmissionPolicies in platform/policy/.
+PSA restricted at "latest" keeps the pod floor consistent here too, so a
+future Job cannot escape it.
 */}}
-{{- range $ns := .Values.namespaces }}
-apiVersion: v1
-kind: Namespace
-metadata:
-  name: {{ include "tenant.ns" (dict "root" $ "name" $ns) }}
-  labels:
-    {{- include "tenant.labels" $ | nindent 4 }}
-    pod-security.kubernetes.io/enforce: restricted
-    pod-security.kubernetes.io/enforce-version: latest
-    pod-security.kubernetes.io/audit: restricted
-    pod-security.kubernetes.io/audit-version: latest
-    pod-security.kubernetes.io/warn: restricted
-    pod-security.kubernetes.io/warn-version: latest
-    {{- with $.Values.bandwidth }}
-    # Read by platform/policy/tenant-bandwidth.yaml.
-    2143.me/bandwidth: {{ . | quote }}
-    {{- end }}
-  annotations:
-    # Informational: the runtime is injected cluster-wide by the
-    # tenant-runtimeclass MutatingAdmissionPolicy, not by this chart.
-    2143.me/runtime-class: {{ $.Values.runtimeClass | quote }}
----
-{{- end }}
 apiVersion: v1
 kind: Namespace
 metadata:
   name: {{ include "tenant.argoNamespace" . }}
   labels:
     {{- include "tenant.labels" . | nindent 4 }}
-    # Holds Application objects only, but keep the pod floor consistent so a
-    # future Job cannot escape it.
     pod-security.kubernetes.io/enforce: restricted
     pod-security.kubernetes.io/enforce-version: latest
     pod-security.kubernetes.io/audit: restricted

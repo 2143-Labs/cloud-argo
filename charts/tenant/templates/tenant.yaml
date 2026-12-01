@@ -1,0 +1,65 @@
+{{- include "tenant.validate" . -}}
+{{- /*
+The Capsule Tenant. Members of the tenant's Pocket ID group own it: they create
+and delete their own namespaces, named t-<tenant>-<name>, up to maxNamespaces.
+
+  * owners.clusterRoles is what Capsule binds in every tenant namespace:
+    tenant-workloads (platform/rbac/tenant-workloads.yaml) and Capsule's own
+    namespace deleter. No `admin`, so no NetworkPolicy, cert-manager,
+    EndpointSlice or SecretStore writes.
+  * additionalRoleBindings gives the same role to the tenant's Argo deployer
+    ServiceAccount (rbac.yaml), which tenant Applications sync as.
+  * rules[].quota is the tenant-wide budget: one total across all of the
+    tenant's namespaces, enforced synchronously at admission through a
+    GlobalResourceQuota. The deprecated spec.resourceQuotas is eventual and
+    racy, so it is not used.
+  * runtimeClasses is a second lock; gVisor is enforced by the native
+    admission policies in platform/policy.
+*/}}
+apiVersion: capsule.clastix.io/v1beta2
+kind: Tenant
+metadata:
+  name: {{ printf "t-%s" .Values.tenant | quote }}
+  labels:
+    {{- include "tenant.labels" . | nindent 4 }}
+spec:
+  forceTenantPrefix: true
+  owners:
+    - kind: Group
+      name: {{ printf "oidc:%s" .Values.oidcGroup | quote }}
+      clusterRoles:
+        - tenant-workloads
+        - capsule-namespace-deleter
+  namespaceOptions:
+    quota: {{ .Values.maxNamespaces }}
+  runtimeClasses:
+    allowed: [{{ .Values.runtimeClass | quote }}]
+    default: {{ .Values.runtimeClass | quote }}
+  additionalRoleBindings:
+    - clusterRoleName: tenant-workloads
+      subjects:
+        - kind: ServiceAccount
+          name: deployer
+          namespace: {{ include "tenant.argoNamespace" . | quote }}
+  rules:
+    - quota:
+        - name: budget
+          hard:
+            requests.cpu: {{ .Values.quota.cpu | quote }}
+            requests.memory: {{ .Values.quota.memory | quote }}
+            limits.cpu: {{ .Values.quota.limitsCpu | quote }}
+            limits.memory: {{ .Values.quota.limitsMemory | quote }}
+            requests.storage: {{ .Values.quota.storage | quote }}
+            persistentvolumeclaims: {{ .Values.quota.pvcs | quote }}
+            pods: {{ .Values.quota.pods | quote }}
+            services: {{ .Values.quota.services | quote }}
+            # Tenant Services are ClusterIP only (platform/policy); these
+            # are the second lock.
+            services.nodeports: "0"
+            services.loadbalancers: "0"
+            count/deployments.apps: {{ .Values.quota.deployments | quote }}
+            count/statefulsets.apps: {{ .Values.quota.statefulsets | quote }}
+            count/jobs.batch: {{ .Values.quota.jobs | quote }}
+            count/cronjobs.batch: {{ .Values.quota.cronjobs | quote }}
+            count/configmaps: {{ .Values.quota.configmaps | quote }}
+            count/secrets: {{ .Values.quota.secrets | quote }}

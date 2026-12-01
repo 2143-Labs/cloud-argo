@@ -6,7 +6,7 @@
 # client must not learn the home WAN address.
 #
 # Tenants get 100.64.0.0/10 addresses and exactly one useful destination: the
-# kube API on 6443.
+# kube API, directly on 6443 or through capsule-proxy on 30901.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -162,25 +162,27 @@ data:
           "dst": ["*:*"]
         },
 
-        // Tenants reach exactly one port on exactly one tag: the Kubernetes API
-        // on plat-bos/plat-nyc. There is no rule between tenants and no rule
-        // from a tenant to anything else, so they cannot see each other or the
-        // platform's other services. kubectl then authenticates through Pocket
-        // ID (kube-apiserver OIDC) and RBAC decides what the identity may do.
+        // Tenants reach the Kubernetes API on plat-bos/plat-nyc and nothing
+        // else: 6443 is the API server, 30901 is capsule-proxy in front of it
+        // (lets `kubectl get ns` list the tenant's own namespaces). There is no
+        // rule between tenants and no rule from a tenant to anything else, so
+        // they cannot see each other or the platform's other services. kubectl
+        // then authenticates through Pocket ID (kube-apiserver OIDC) and RBAC
+        // decides what the identity may do.
         {
           "action": "accept",
           "src": ["group:tenant-canary"],
-          "dst": ["tag:kube-api:6443"]
+          "dst": ["tag:kube-api:6443", "tag:kube-api:30901"]
         },
         {
           "action": "accept",
           "src": ["group:tenant-timestone"],
-          "dst": ["tag:kube-api:6443"]
+          "dst": ["tag:kube-api:6443", "tag:kube-api:30901"]
         },
         {
           "action": "accept",
           "src": ["group:tenant-ewan"],
-          "dst": ["tag:kube-api:6443"]
+          "dst": ["tag:kube-api:6443", "tag:kube-api:30901"]
         }
       ]
     }
