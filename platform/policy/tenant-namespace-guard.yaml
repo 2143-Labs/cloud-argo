@@ -1,0 +1,47 @@
+# Tenants own their namespaces through Capsule, which lets an owner edit the
+# namespace object. The platform labels on it are what every tenant policy
+# keys on (2143.me/tenant), what pod security enforces
+# (pod-security.kubernetes.io/*) and what Capsule tracks ownership by
+# (capsule.clastix.io/*). A tenant may not add, change or remove any of them.
+#
+# Only requests from tenant users are matched; platform admins and
+# controllers are unaffected.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tenant-namespace-guard
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["UPDATE"]
+        resources: ["namespaces"]
+  matchConditions:
+    - name: tenant-requests-only
+      expression: "request.userInfo.groups.exists(g, g.startsWith('oidc:tenant-'))"
+  variables:
+    - name: p
+      expression: "['2143.me/', 'pod-security.kubernetes.io/', 'capsule.clastix.io/']"
+  validations:
+    - expression: >-
+        object.metadata.?labels.orValue({}).all(k,
+        !variables.p.exists(x, k.startsWith(x)) ||
+        (k in oldObject.metadata.?labels.orValue({}) &&
+        oldObject.metadata.labels[k] == object.metadata.labels[k])) &&
+        oldObject.metadata.?labels.orValue({}).all(k,
+        !variables.p.exists(x, k.startsWith(x)) ||
+        k in object.metadata.?labels.orValue({}))
+      message: >-
+        tenants may not add, change or remove 2143.me/,
+        pod-security.kubernetes.io/ or capsule.clastix.io/ labels on a
+        namespace
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tenant-namespace-guard
+spec:
+  policyName: tenant-namespace-guard
+  validationActions: [Deny]

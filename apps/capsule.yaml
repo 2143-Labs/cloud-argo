@@ -1,0 +1,42 @@
+# Capsule, cloud nodes only. Capsule owns tenant namespaces, quotas and
+# replication; gVisor and the pod/namespace guards stay native admission
+# policies in platform/policy.
+#
+# skipCrds: the chart renders its CRDs inline with their patches
+# (platform/capsule/values.yaml); the unpatched copies in crds/ must not be
+# applied as well. SkipDryRunOnMissingResource: the CapsuleConfiguration is
+# diffed before its CRD exists on the first sync.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: capsule
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  project: platform
+  sources:
+    - repoURL: https://projectcapsule.github.io/charts
+      chart: capsule
+      targetRevision: 0.15.2
+      helm:
+        releaseName: capsule
+        skipCrds: true
+        valueFiles:
+          - $values/platform/capsule/values.yaml
+    - repoURL: https://github.com/2143-Labs/cloud-argo.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: capsule-system
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+      - SkipDryRunOnMissingResource=true

@@ -38,6 +38,14 @@ spec:
       message: >-
         tenant pods may not use hostNetwork, hostPID, hostIPC or hostPath
         volumes; use a PersistentVolumeClaim for storage
+    # A pod that names its node skips the scheduler, and with it the
+    # cloud-only nodeSelector (tenant-cloud-only.yaml) and the home taint.
+    - expression: >-
+        request.operation != 'CREATE' || !has(object.spec.nodeName) ||
+        object.spec.nodeName == ''
+      message: >-
+        tenant pods may not set spec.nodeName; the scheduler places them on
+        cloud nodes
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -74,6 +82,10 @@ spec:
       message: >-
         tenant Services must be ClusterIP; publish through the tenant Gateway
         (HTTPRoute) instead of NodePort, LoadBalancer or ExternalName
+    # externalIPs makes every node answer for an arbitrary address.
+    - expression: >-
+        !has(object.spec.externalIPs) || size(object.spec.externalIPs) == 0
+      message: tenant Services may not set externalIPs
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

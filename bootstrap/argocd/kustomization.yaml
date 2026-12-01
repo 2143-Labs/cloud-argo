@@ -15,6 +15,7 @@ resources:
   - argocd-rbac-cm.yaml
   - namespace.yaml
   - projects.yaml
+  - server-impersonate.yaml
   - root.yaml
 patches:
   # Add apps-in-any-namespace and server.insecure to the vendored

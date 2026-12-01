@@ -16,15 +16,19 @@ metadata:
 spec:
   gatewayClassName: traefik
   listeners:
-    # ACME HTTP-01 challenges and the redirect. All namespaces: cert-manager
-    # creates the solver HTTPRoute in the Certificate's namespace (traefik for
-    # Gateway certificates, the tenant/route namespace otherwise).
+    # ACME HTTP-01 challenges and the redirect. cert-manager creates the
+    # solver HTTPRoute in the Certificate's namespace, which is traefik for
+    # Gateway certificates or a platform namespace. Tenant namespaces may not
+    # attach: a tenant route here could answer port 80 for any hostname.
     - name: http
       protocol: HTTP
       port: 9080
       allowedRoutes:
         namespaces:
-          from: All
+          from: Selector
+          selector:
+            matchExpressions:
+              - {key: 2143.me/tenant, operator: DoesNotExist}
 
     - name: whoami
       protocol: HTTPS
