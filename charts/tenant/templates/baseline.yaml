@@ -1,0 +1,209 @@
+{{- include "tenant.validate" . -}}
+{{- /*
+The protected baseline of every tenant namespace, replicated by Capsule into
+each namespace the tenant creates (and removed with it). Capsule refuses tenant
+edits and deletes of replicated objects, and the tenant-workloads role grants
+no NetworkPolicy or SecretStore writes in the first place.
+
+  * LimitRange tenant-limits: container defaults and a per-container ceiling.
+    PSA restricted rejects a container without requests and limits, so a
+    friend's first Deployment would otherwise fail admission with a message
+    about security context; these values make the simple case work. max bounds
+    a single container inside the tenant budget (tenant.yaml).
+
+  * NetworkPolicies tenant-default-deny and tenant-allow: default deny both
+    ways, then the three ways in and out that a tenant app actually needs.
+      - k3s enforces NetworkPolicy with kube-router's controller. It hooks the
+        pod chains in the node's filter table, evaluates egress AFTER
+        kube-proxy DNAT, and adds its own accept for traffic from the pod's own
+        node - so kubelet probes and same-node pods keep working without a rule.
+      - A tenant pod therefore cannot reach the API server (10.43.0.1:443), the
+        OpenBao pods, a node address or another tenant's pods.
+      - Egress to the internet is written as 0.0.0.0/0 with `except`, not as a
+        list of public ranges. kube-router expands a /0 cidr to two /1 entries
+        and adds each `except` as an ipset nomatch entry, so every except must
+        be a strict subset of one base entry - listing 10.0.0.0/8 (which
+        already contains the pod CIDR 10.42.0.0/16, the service CIDR
+        10.43.0.0/16 and the mesh 10.98.1.0/24), plus 172.16.0.0/12,
+        192.168.0.0/16, 100.64.0.0/10 (CGNAT and the tailnet) and
+        169.254.0.0/16, is what keeps ipset's restore valid. Do not add a
+        narrower except inside a broader one: duplicate/nested nomatch entries
+        can make ipset restore fail and silently empty the set.
+      - The IPv6 rule is the same shape. kube-router expands ::/0 to 2000::/3
+        plus fd00::/8, and the excepts are the cluster's individual ULA ranges
+        (strict subsets of fd00::/8). A new ULA range must be added here;
+        unlike IPv4, ULA is not a single RFC1918 block, and excluding all of
+        fd00::/8 would collide with the base entry rather than subtract from
+        it. Link-local (fe80::/10) and ULA outside fd00::/8 are not in the
+        expanded set at all, so they are denied without an except entry.
+
+  * ServiceAccount eso, ConfigMap openbao-ca and SecretStore openbao: the
+    tenant's only path to OpenBao. There is deliberately no ClusterSecretStore:
+    a namespaced SecretStore can only read what the tenant's own OpenBao
+    Kubernetes-auth role allows (scripts/bao-tenant.sh binds role `eso` to this
+    ServiceAccount in t-<tenant>-* namespaces). OpenBao serves its internal
+    certificate from a private CA, and ESO in a namespaced SecretStore can only
+    read a CA from its own namespace, so the CA is replicated next to the
+    workload. Its content is a public certificate
+    (platform/external-secrets/README.md); a blanked value fails the render.
+*/}}
+apiVersion: capsule.clastix.io/v1beta2
+kind: GlobalTenantResource
+metadata:
+  name: {{ printf "t-%s-baseline" .Values.tenant | quote }}
+  labels:
+    {{- include "tenant.labels" . | nindent 4 }}
+spec:
+  resyncPeriod: 60s
+  tenantSelector:
+    matchLabels:
+      2143.me/tenant: {{ .Values.tenant | quote }}
+  resources:
+    - namespaceSelector:
+        matchLabels:
+          capsule.clastix.io/tenant: {{ printf "t-%s" .Values.tenant | quote }}
+      policy:
+        creation: Owner
+        force: false
+        deletion: Remove
+      rawItems:
+        - apiVersion: v1
+          kind: LimitRange
+          metadata:
+            name: tenant-limits
+            labels:
+              {{- include "tenant.labels" . | nindent 14 }}
+          spec:
+            limits:
+              - type: Container
+                default:
+                  cpu: {{ .Values.limitRange.default.cpu | quote }}
+                  memory: {{ .Values.limitRange.default.memory | quote }}
+                defaultRequest:
+                  cpu: {{ .Values.limitRange.defaultRequest.cpu | quote }}
+                  memory: {{ .Values.limitRange.defaultRequest.memory | quote }}
+                max:
+                  cpu: {{ .Values.limitRange.max.cpu | quote }}
+                  memory: {{ .Values.limitRange.max.memory | quote }}
+        - apiVersion: networking.k8s.io/v1
+          kind: NetworkPolicy
+          metadata:
+            name: tenant-default-deny
+            labels:
+              {{- include "tenant.labels" . | nindent 14 }}
+          spec:
+            podSelector: {}
+            policyTypes: [Ingress, Egress]
+        - apiVersion: networking.k8s.io/v1
+          kind: NetworkPolicy
+          metadata:
+            name: tenant-allow
+            labels:
+              {{- include "tenant.labels" . | nindent 14 }}
+          spec:
+            podSelector: {}
+            policyTypes: [Ingress, Egress]
+            ingress:
+              # Anything else in this tenant, in any of its namespaces.
+              - from:
+                  - namespaceSelector:
+                      matchLabels:
+                        2143.me/tenant: {{ .Values.tenant | quote }}
+              # The shared edge. Traefik runs hostNetwork, so it has no pod IP
+              # and its packets arrive from a node address; the ipBlocks cover
+              # every address the two edge nodes can plausibly be the source of
+              # (mesh, flannel and cni gateways). The namespaceSelector is what
+              # would carry traffic if Traefik ever moves off hostNetwork - it
+              # selects nothing today.
+              - from:
+                  {{- range .Values.edge.sources }}
+                  - ipBlock:
+                      cidr: {{ . | quote }}
+                  {{- end }}
+                  {{- range .Values.edge.sourcesIPv6 }}
+                  - ipBlock:
+                      cidr: {{ . | quote }}
+                  {{- end }}
+                  - namespaceSelector:
+                      matchLabels:
+                        kubernetes.io/metadata.name: {{ .Values.edge.namespace | quote }}
+                    podSelector: {}
+            egress:
+              # Cluster DNS only, by pod selector rather than by ClusterIP: the
+              # selector matches the CoreDNS pod IPs that the packet carries
+              # after DNAT.
+              - to:
+                  - namespaceSelector:
+                      matchLabels:
+                        kubernetes.io/metadata.name: kube-system
+                    podSelector:
+                      matchLabels:
+                        k8s-app: kube-dns
+                ports:
+                  - port: 53
+                    protocol: UDP
+                  - port: 53
+                    protocol: TCP
+              # Anything else in this tenant.
+              - to:
+                  - namespaceSelector:
+                      matchLabels:
+                        2143.me/tenant: {{ .Values.tenant | quote }}
+              # The internet, minus every private, cluster and mesh range.
+              - to:
+                  - ipBlock:
+                      cidr: 0.0.0.0/0
+                      except:
+                        - 10.0.0.0/8
+                        - 172.16.0.0/12
+                        - 192.168.0.0/16
+                        - 100.64.0.0/10
+                        - 169.254.0.0/16
+              - to:
+                  - ipBlock:
+                      cidr: "::/0"
+                      except:
+                        - fd42:42:42::/56     # pod network
+                        - fd42:42:43::/112    # service network
+                        - fd00:98::/64        # node mesh
+                        - fd7a:115c:a1e0::/48 # tailnet
+        - apiVersion: v1
+          kind: ServiceAccount
+          metadata:
+            name: eso
+            labels:
+              {{- include "tenant.labels" . | nindent 14 }}
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: {{ .Values.openbao.caConfigMap | quote }}
+            labels:
+              {{- include "tenant.labels" . | nindent 14 }}
+          data:
+            {{ .Values.openbao.caKey }}: |
+              {{- required "openbao.caBundle must be the OpenBao CA PEM (charts/tenant/values.yaml); see platform/external-secrets/README.md" .Values.openbao.caBundle | nindent 14 }}
+        - apiVersion: external-secrets.io/v1
+          kind: SecretStore
+          metadata:
+            name: openbao
+            labels:
+              {{- include "tenant.labels" . | nindent 14 }}
+          spec:
+            provider:
+              openBao:
+                server: {{ .Values.openbao.server | quote }}
+                path: {{ .Values.openbao.kvMount | quote }}
+                version: v2
+                # OpenBao namespace, not Kubernetes namespace.
+                namespace: {{ default (printf "t-%s" .Values.tenant) .Values.openbao.namespace | quote }}
+                caProvider:
+                  type: ConfigMap
+                  name: {{ .Values.openbao.caConfigMap | quote }}
+                  key: {{ .Values.openbao.caKey | quote }}
+                auth:
+                  kubernetes:
+                    path: {{ .Values.openbao.authMount | quote }}
+                    role: {{ .Values.openbao.role | quote }}
+                    # The ServiceAccount in the SecretStore's own namespace.
+                    serviceAccountRef:
+                      name: eso

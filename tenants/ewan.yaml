@@ -4,7 +4,7 @@ tenant: ewan
 oidcGroup: tenant-ewan-admin
 repos:
   - https://github.com/2143-Labs/tenant-ewan.git
-namespaces: [web]
+maxNamespaces: 5
 quota:
   cpu: "1"
   memory: 2Gi

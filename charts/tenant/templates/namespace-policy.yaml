@@ -1,0 +1,75 @@
+{{- include "tenant.validate" . -}}
+{{- /*
+Labels every namespace the tenant creates at the moment it is created. The
+label 2143.me/tenant is the key the rest of the platform reads: the cluster
+policies (gVisor, host access, cloud-only, bandwidth) match on it, the tenant
+NetworkPolicies select each other's namespaces through it, and the Gateway only
+accepts routes from namespaces that carry it. PSA restricted at "latest" is the
+pod-level floor.
+
+This is synchronous at create, so no window exists in which a tenant namespace
+lacks PSA or the label every tenant policy keys on. Capsule's own label
+(capsule.clastix.io/tenant) is also set synchronously, by its namespace
+webhook. platform/policy/tenant-namespace-guard.yaml stops the tenant from
+changing either afterwards.
+
+t-<tenant>-argo is excluded: this chart creates it with its own labels.
+*/}}
+{{- $name := printf "tenant-%s-namespace" .Values.tenant }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: {{ $name | quote }}
+  labels:
+    {{- include "tenant.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  reinvocationPolicy: Never
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["namespaces"]
+  matchConditions:
+    - name: tenant-namespace
+      expression: {{ printf "object.metadata.name.startsWith('t-%s-') && object.metadata.name != '%s'" .Values.tenant (include "tenant.argoNamespace" .) | quote }}
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          Object{
+            metadata: Object.metadata{
+              labels: {
+                "app.kubernetes.io/name": "tenant",
+                "app.kubernetes.io/managed-by": "cloud-argo",
+                "app.kubernetes.io/part-of": "2143-platform",
+                "2143.me/tenant": {{ .Values.tenant | quote }},
+                "pod-security.kubernetes.io/enforce": "restricted",
+                "pod-security.kubernetes.io/enforce-version": "latest",
+                "pod-security.kubernetes.io/audit": "restricted",
+                "pod-security.kubernetes.io/audit-version": "latest",
+                "pod-security.kubernetes.io/warn": "restricted",
+                {{- if .Values.bandwidth }}
+                "pod-security.kubernetes.io/warn-version": "latest",
+                {{- /* Read by platform/policy/tenant-bandwidth.yaml. */}}
+                "2143.me/bandwidth": {{ .Values.bandwidth | quote }}
+                {{- else }}
+                "pod-security.kubernetes.io/warn-version": "latest"
+                {{- end }}
+              },
+              annotations: {
+                {{- /* Informational: gVisor is injected by platform/policy/tenant-runtimeclass.yaml. */}}
+                "2143.me/runtime-class": {{ .Values.runtimeClass | quote }}
+              }
+            }
+          }
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name | quote }}
+  labels:
+    {{- include "tenant.labels" . | nindent 4 }}
+spec:
+  policyName: {{ $name | quote }}

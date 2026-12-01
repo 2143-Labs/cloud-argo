@@ -2,10 +2,13 @@
 
 One file per friend, consumed by `apps/tenants.yaml` (an ApplicationSet with a
 git files generator over `tenants/*.yaml`). Each file is rendered through
-`charts/tenant`, which creates the namespaces `t-<tenant>-<namespace>` and
-`t-<tenant>-argo`, the quota and network policy in each workload namespace, the
-RBAC binding for the friend's Pocket ID group, the Argo CD AppProject, the
-External Secrets ServiceAccount and SecretStore, and the edge Gateway.
+`charts/tenant`, which creates the Capsule Tenant `t-<tenant>` (owners, the
+namespace cap and the tenant-wide quota), the protected baseline Capsule copies
+into every tenant namespace (LimitRange, network policy, External Secrets
+ServiceAccount and SecretStore), the policy that labels each new namespace,
+`t-<tenant>-argo` with the Argo deployer ServiceAccount, the Argo CD AppProject
+and the edge Gateway. The tenant creates its own workload namespaces
+(`kubectl create ns t-<tenant>-<name>`), up to `maxNamespaces`.
 
 This file is documentation; the ApplicationSet only reads `*.yaml` here, so do
 not rename it to .yaml.
@@ -14,11 +17,11 @@ not rename it to .yaml.
 
 |Key|Required|Meaning|
 |---|---|---|
-|`tenant`|yes|DNS label, at most 40 characters. Becomes the prefix of every namespace.|
+|`tenant`|yes|Lowercase letters and digits only, at most 30 characters. Becomes the prefix of every namespace (`t-<tenant>-`); no hyphens, so no tenant's prefix is a prefix of another's.|
 |`oidcGroup`|yes|Pocket ID group, **without** the `oidc:` prefix. Convention: `tenant-<tenant>-admin` (e.g. `tenant-alice-admin`). Kubernetes subjects get the prefix added by the chart; Argo CD's RBAC uses it verbatim.|
 |`repos`|yes|Exact git URLs the tenant's Applications may deploy from. No globs.|
-|`namespaces`|yes|Workload namespaces without the `t-<tenant>-` prefix. `t-<tenant>-argo` is always added.|
-|`quota`|no|`cpu`, `memory`, `limitsCpu`, `limitsMemory`, `storage`, `pvcs`, `pods`, `services`, `deployments`, `statefulsets`, `jobs`, `cronjobs`, `configmaps`, `secrets`. All strings.|
+|`maxNamespaces`|no|How many workload namespaces the tenant may create, 1 to 10. Default 5. `t-<tenant>-argo` does not count.|
+|`quota`|no|`cpu`, `memory`, `limitsCpu`, `limitsMemory`, `storage`, `pvcs`, `pods`, `services`, `deployments`, `statefulsets`, `jobs`, `cronjobs`, `configmaps`, `secrets`. All strings. Totals across all of the tenant's namespaces, not per namespace.|
 |`limitRange`|no|`default`, `defaultRequest` and `max` CPU/memory. Keep `max` below `quota.limitsCpu`/`limitsMemory`.|
 |`runtimeClass`|no|Must be `gvisor` (the default). Any other value fails the render.|
 |`homeAllowed`|no|Must be `false`. A `true` fails the render: the home node never runs tenant code.|
@@ -44,7 +47,7 @@ tenant: canary
 oidcGroup: tenant-canary
 repos:
   - https://github.com/2143-Labs/cloud-argo.git
-namespaces: [web]
+maxNamespaces: 5
 quota:
   cpu: "2"
   memory: 4Gi
@@ -85,13 +88,14 @@ The procedures are in `docs/tenancy.md`. In short:
    and registers the OpenBao redirect URI. The owner also creates
    `2143-Labs/tenant-<name>`.
 2. For `wildcardTLS`: add the deSEC token policy and the `*.<name>.cloud` record.
-3. One PR: `tenants/<name>.yaml`, plus the group in headscale's
-   `allowed_groups`, `group:tenant-<name>` and its ACL rule, and a
-   `config-revision` bump.
+3. One PR: `tenants/<name>.yaml`, the group's `users` line in
+   `platform/capsule/values.yaml`, plus the group in headscale's
+   `allowed_groups`, `group:tenant-<name>` and its ACL rule (ports 6443 and
+   30901), and a `config-revision` bump.
 4. The owner runs `scripts/bao-tenant.sh <name> tenant-<name>-admin` inside
    `openbao-0`.
 5. `scripts/verify-tenant.sh <name> --group tenant-<name>-admin`: every check
-   must pass.
+   must pass. It creates and deletes its own throwaway namespaces.
 6. After the friend's first `tailscale up`, add their headscale user to the
    group, then send the kubeconfig.
 

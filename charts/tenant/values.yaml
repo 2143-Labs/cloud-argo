@@ -4,8 +4,9 @@
 # chart once per file. The contract is documented in tenants/README.md and
 # docs/tenancy.md; this file is the authoritative list of accepted keys.
 
-# Required. DNS label ([a-z0-9-], at most 40 characters). Every namespace this
-# chart creates is named t-<tenant>-<ns>, so keep it short.
+# Required. Lowercase letters and digits only, at most 30 characters. Every
+# tenant namespace is named t-<tenant>-<name>, so keep it short; no hyphens, so
+# one tenant's t-<tenant>- prefix can never be a prefix of another's.
 tenant: ""
 
 # Required. Pocket ID group that owns the tenant, e.g. tenant-alice. This is
@@ -18,13 +19,16 @@ oidcGroup: ""
 # only - an AppProject sourceRepos entry is not a glob.
 repos: []
 
-# Workload namespaces, without the t-<tenant>- prefix. t-<tenant>-argo is
-# always created in addition and holds the tenant's Application objects.
-namespaces: []
+# Hard cap on tenant-created namespaces. The tenant creates and deletes its
+# own workload namespaces (kubectl create ns t-<tenant>-<name>); Capsule
+# refuses the one past this number. t-<tenant>-argo is platform-owned and does
+# not count.
+maxNamespaces: 5
 
-# Per-namespace ResourceQuota. Values are strings, as the API requires.
-# limitsCpu/limitsMemory cap the sum of container limits, which is what stops a
-# tenant from declaring a 1-core request with a 64-core limit.
+# Tenant-wide totals across all of the tenant's namespaces, enforced by
+# Capsule at admission (templates/tenant.yaml). Values are strings, as the API
+# requires. limitsCpu/limitsMemory cap the sum of container limits, which is
+# what stops a tenant from declaring a 1-core request with a 64-core limit.
 quota:
   cpu: "2"
   memory: 4Gi

@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # verify-tenant.sh <tenant> - prove that one tenant's slice behaves as designed.
 #
-# The A10 isolation proof as a script. It checks the objects the tenant chart
-# created, then tries to break out of them: admission denials, RBAC boundaries,
-# and live network reachability from a pod that runs as the tenant. Every check
-# prints PASS, FAIL or SKIP, and the script exits non-zero if anything FAILed.
-# Throwaway objects are created in the tenant's namespaces and deleted on exit
-# (--keep leaves them behind for a post-mortem).
+# Tenancy is self-service: a Capsule Tenant named t-<tenant> lets its owner
+# group create namespaces named t-<tenant>-<name>. This script does what a
+# friend does - it creates two throwaway namespaces as the tenant - and then
+# proves the slice: the labels and baseline objects the platform adds to them,
+# the admission denials, the RBAC boundary, the tenant-wide quota, and live
+# network reachability from a pod that runs as the tenant. Every check prints
+# PASS, FAIL or SKIP, and the script exits non-zero if anything FAILed. The
+# namespaces are deleted as the tenant on exit (--keep leaves them behind for a
+# post-mortem).
 #
 # The admin context must be able to impersonate (system:masters can), because
 # the tenant-side checks run as the tenant's group: the home-opt-in policy
@@ -26,7 +29,7 @@ Options:
   --short-host <name>  hostname for --edge (default: first concrete listener)
   --other-tenant <t>   also prove this tenant cannot reach tenant <t>
   --skip-argo          skip the AppProject destination check
-  --keep               do not delete the throwaway objects
+  --keep               do not delete the throwaway namespaces
 EOF
 }
 
@@ -72,10 +75,15 @@ ARGO_NS="t-$TENANT-argo"
 WORK="$(mktemp -d)"
 SUFFIX="$$"
 PROBE="verify-probe-$SUFFIX"
+EPOCH="$(date +%s)"
+# Last six digits keep the name short; the two namespaces differ only in the
+# final letter, so one cleanup path covers both.
+NS_A="t-$TENANT-v${EPOCH: -6}a"
+NS_B="t-$TENANT-v${EPOCH: -6}b"
 NS_DEFAULT=""
-# Set as soon as the first throwaway object is created, so cleanup does not
-# issue deletes on a run that never got that far.
-CREATED=0
+# Set once both namespaces exist, so cleanup does not issue deletes on a run
+# that never got that far.
+NS_CREATED=0
 
 PASS=0
 FAIL=0
@@ -95,19 +103,20 @@ as_tenant() {
 }
 
 cleanup() {
-  local ns="${NS_DEFAULT:-default}"
-  if [ "$KEEP" -eq 1 ]; then
-    printf '\n--keep: leaving objects behind (namespaces %s, %s)\n' "$ns" "$ARGO_NS"
+  if [ "$NS_CREATED" -eq 0 ]; then
+    rm -rf "$WORK"
     return
   fi
-  if [ "$CREATED" -eq 1 ]; then
-    local p
-    for p in "$PROBE" "${PROBE}-rc" "${PROBE}-hostnet" "${PROBE}-home" "${PROBE}-big"; do
-      kc -n "$ns" delete pod "$p" --ignore-not-found --wait=false >/dev/null 2>&1
-    done
-    kc -n "$ns" delete service "${PROBE}-np" --ignore-not-found --wait=false >/dev/null 2>&1
-    kc -n "$ARGO_NS" delete application "${PROBE}-dest" --ignore-not-found --wait=false >/dev/null 2>&1
+  if [ "$KEEP" -eq 1 ]; then
+    printf '\n--keep: leaving namespaces %s and %s behind\n' "$NS_A" "$NS_B"
+    rm -rf "$WORK"
+    return
   fi
+  # Deleting a tenant namespace takes every object in it with it, and running
+  # the delete as the tenant also exercises the deleter grant.
+  as_tenant delete namespace "$NS_B" --ignore-not-found --wait=false >/dev/null 2>&1
+  as_tenant delete namespace "$NS_A" --ignore-not-found --wait=false >/dev/null 2>&1
+  kc -n "$ARGO_NS" delete application "${PROBE}-dest" --ignore-not-found --wait=false >/dev/null 2>&1
   rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -115,83 +124,205 @@ trap cleanup EXIT
 printf 'tenant %s (group %s, context %s)\n\n' "$TENANT" "$GROUP_SUBJECT" "$CONTEXT"
 
 # ---------------------------------------------------------------- namespaces
-mapfile -t NS_MATCHED < <(
-  kc get namespaces -l "2143.me/tenant=$TENANT" \
-    -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null
-)
+# Self-service: the tenant owns the create, and the cap is Capsule's namespace
+# quota. A friend who is over it gets the same refusal here that kubectl gives
+# them, with the real API error printed.
+MAX_NS="$(kc get tenant "t-$TENANT" -o jsonpath='{.spec.namespaceOptions.quota}' 2>/dev/null)"
+[ -n "$MAX_NS" ] || MAX_NS='?'
 
-if [ "${#NS_MATCHED[@]}" -eq 0 ]; then
-  bad "no namespace carries 2143.me/tenant=$TENANT - has the tenant chart synced?"
+if ! out="$(as_tenant create namespace "$NS_A" 2>&1)"; then
+  bad "could not create $NS_A as the tenant: $out"
+  bad "tenant already has too many namespaces (max $MAX_NS)"
   printf '\n%d passed, %d failed, %d skipped\n' "$PASS" "$FAIL" "$SKIP"
   exit 1
 fi
-
-NS_LIST=()
-for ns in "${NS_MATCHED[@]}"; do
-  [ "$ns" = "$ARGO_NS" ] || NS_LIST+=("$ns")
-done
-if [ "${#NS_LIST[@]}" -eq 0 ]; then
-  bad "only $ARGO_NS carries the tenant label; no workload namespace found"
+if ! out="$(as_tenant create namespace "$NS_B" 2>&1)"; then
+  bad "could not create $NS_B as the tenant: $out"
+  bad "tenant already has too many namespaces (max $MAX_NS)"
+  as_tenant delete namespace "$NS_A" --ignore-not-found --wait=false >/dev/null 2>&1
   printf '\n%d passed, %d failed, %d skipped\n' "$PASS" "$FAIL" "$SKIP"
   exit 1
 fi
-NS_DEFAULT="${NS_LIST[0]}"
+NS_CREATED=1
+NS_DEFAULT="$NS_A"
+ok "tenant created the namespaces $NS_A and $NS_B"
 
-printf 'workload namespaces: %s\n\n' "${NS_LIST[*]}"
+# ------------------------------------------------------------ baseline objects
+# Capsule replicates this set into every tenant namespace within about a
+# minute. Poll first so later checks do not race it, then report each object.
+wait_for_baseline() {
+  local deadline=$((SECONDS + 120))
+  while :; do
+    if kc -n "$NS_A" get serviceaccount/eso \
+         networkpolicy/tenant-default-deny networkpolicy/tenant-allow \
+         limitrange/tenant-limits secretstore/openbao >/dev/null 2>&1 &&
+       [ -n "$(kc -n "$NS_A" get resourcequota -o jsonpath='{.items[0].metadata.name}' 2>/dev/null)" ]; then
+      return 0
+    fi
+    [ "$SECONDS" -ge "$deadline" ] && return 1
+    sleep 3
+  done
+}
 
-for ns in "${NS_MATCHED[@]}"; do
-  labels="$(kc get namespace "$ns" -o jsonpath='{.metadata.labels}')"
-  if printf '%s' "$labels" | grep -q "\"2143.me/tenant\":\"$TENANT\""; then
-    ok "namespace $ns carries the tenant label"
+wait_for_baseline || true
+
+for obj in serviceaccount/eso networkpolicy/tenant-default-deny \
+           networkpolicy/tenant-allow limitrange/tenant-limits secretstore/openbao; do
+  if kc -n "$NS_A" get "$obj" >/dev/null 2>&1; then
+    ok "Capsule replicated $obj into $NS_A"
   else
-    bad "namespace $ns is missing 2143.me/tenant=$TENANT"
-  fi
-  if printf '%s' "$labels" | grep -q '"pod-security.kubernetes.io/enforce":"restricted"'; then
-    ok "namespace $ns enforces PSA restricted"
-  else
-    bad "namespace $ns does not enforce PSA restricted"
-  fi
-  if printf '%s' "$labels" | grep -q 'home-allowed'; then
-    bad "namespace $ns carries a home-allowed label; tenant namespaces never may"
-  else
-    ok "namespace $ns has no home-allowed label"
+    bad "$NS_A is missing the replicated $obj after 120s"
   fi
 done
 
-# ------------------------------------------------------------------- objects
-for ns in "${NS_LIST[@]}"; do
-  got="$(kc -n "$ns" get resourcequota tenant-quota -o jsonpath='{.spec.hard}' 2>/dev/null)"
-  if [ -z "$got" ]; then
-    bad "namespace $ns has no tenant-quota ResourceQuota"
-  elif printf '%s' "$got" | grep -q '"services.nodeports":"0"' &&
-       printf '%s' "$got" | grep -q '"services.loadbalancers":"0"'; then
-    ok "namespace $ns quota blocks NodePort and LoadBalancer services"
+RQ="$(kc -n "$NS_A" get resourcequota -o jsonpath='{.items[0].metadata.name}' 2>/dev/null)"
+if [ -n "$RQ" ]; then
+  ok "Capsule created ResourceQuota $RQ in $NS_A"
+  got="$(kc -n "$NS_A" get resourcequota "$RQ" -o jsonpath='{.spec.hard}' 2>/dev/null)"
+  if printf '%s' "$got" | grep -qF '"services.nodeports":"0"' &&
+     printf '%s' "$got" | grep -qF '"services.loadbalancers":"0"'; then
+    ok "ResourceQuota $RQ blocks NodePort and LoadBalancer services"
   else
-    bad "namespace $ns quota lacks the NodePort/LoadBalancer zeros: $got"
+    bad "ResourceQuota $RQ lacks the NodePort/LoadBalancer zeros: $got"
   fi
-  if kc -n "$ns" get limitrange tenant-limits >/dev/null 2>&1; then
-    ok "namespace $ns has the tenant LimitRange"
-  else
-    bad "namespace $ns has no tenant-limits LimitRange"
-  fi
-  if kc -n "$ns" get networkpolicy tenant-default-deny >/dev/null 2>&1 &&
-     kc -n "$ns" get networkpolicy tenant-allow >/dev/null 2>&1; then
-    ok "namespace $ns has both network policies"
-  else
-    bad "namespace $ns is missing a network policy"
-  fi
-  if kc -n "$ns" get secretstore openbao >/dev/null 2>&1; then
-    ok "namespace $ns has the openbao SecretStore"
-  else
-    bad "namespace $ns has no openbao SecretStore"
-  fi
-done
-
-# ---------------------------------------------------------------------- RBAC
-if as_tenant -n "$NS_DEFAULT" auth can-i get pods >/dev/null 2>&1; then
-  ok "tenant may read pods in $NS_DEFAULT"
 else
-  bad "tenant may not read pods in $NS_DEFAULT (RoleBinding tenant-edit missing?)"
+  bad "$NS_A has no ResourceQuota after 120s"
+fi
+
+# ------------------------------------------------------- namespace admission
+# 1. Labels are set synchronously when Capsule admits the namespace create.
+labels="$(kc get namespace "$NS_A" -o jsonpath='{.metadata.labels}' 2>/dev/null)"
+missing=""
+for want in "\"2143.me/tenant\":\"$TENANT\"" \
+            '"pod-security.kubernetes.io/enforce":"restricted"' \
+            "\"capsule.clastix.io/tenant\":\"t-$TENANT\""; do
+  printf '%s' "$labels" | grep -qF -- "$want" || missing="$missing $want"
+done
+if [ -z "$missing" ]; then
+  ok "$NS_A carries the tenant, PSA restricted and Capsule labels"
+else
+  bad "$NS_A is missing labels:$missing (got: $labels)"
+fi
+
+# 2. Label changes go through a patch, which RBAC allows; the namespace guard
+# must refuse the change itself.
+if out="$(as_tenant label namespace "$NS_A" \
+    pod-security.kubernetes.io/enforce=privileged --overwrite 2>&1)"; then
+  bad "tenant changed the PSA label on $NS_A (the namespace guard did not fire)"
+  # Undo it so the remaining checks still run against a restricted namespace.
+  kc label namespace "$NS_A" pod-security.kubernetes.io/enforce=restricted --overwrite >/dev/null 2>&1
+elif printf '%s' "$out" | grep -q 'tenants may not add'; then
+  ok "tenant may not change the PSA label on $NS_A"
+else
+  bad "changing the PSA label on $NS_A was refused for the wrong reason: $out"
+fi
+
+# expect_denied <description> <expected substring> <kubectl args...>
+expect_denied() {
+  local desc="$1" want="$2" out
+  shift 2
+  if out="$(as_tenant "$@" 2>&1)"; then
+    bad "$desc (request was accepted)"
+  elif printf '%s' "$out" | grep -qiE -- "$want"; then
+    ok "$desc"
+  else
+    bad "$desc (refused for the wrong reason: $out)"
+  fi
+}
+
+# 3. Namespace names outside the tenant's own prefix are a tenant hijack.
+PROBE_NS="probe-$EPOCH"
+if as_tenant create namespace "$PROBE_NS" >/dev/null 2>"$WORK/ns-prefix.err"; then
+  bad "tenant may create the unprefixed namespace $PROBE_NS"
+  kc delete namespace "$PROBE_NS" --ignore-not-found --wait=false >/dev/null 2>&1
+else
+  ok "tenant may not create the unprefixed namespace $PROBE_NS"
+fi
+
+if [ -n "$OTHER_TENANT" ] && [ "$OTHER_TENANT" != "$TENANT" ]; then
+  HIJACK_TENANT="$OTHER_TENANT"
+elif [ "$TENANT" = "canary" ]; then
+  HIJACK_TENANT="ewan"
+else
+  HIJACK_TENANT="canary"
+fi
+PROBE_OTHER_NS="t-$HIJACK_TENANT-x$EPOCH"
+if as_tenant create namespace "$PROBE_OTHER_NS" >/dev/null 2>"$WORK/ns-other.err"; then
+  bad "tenant may create the other tenant's namespace $PROBE_OTHER_NS"
+  kc delete namespace "$PROBE_OTHER_NS" --ignore-not-found --wait=false >/dev/null 2>&1
+else
+  ok "tenant may not create the other tenant's namespace $PROBE_OTHER_NS"
+fi
+
+# 4. Capsule's replicated objects are protected: no tenant delete, no tenant
+# NetworkPolicy write at all (the role is read-only for networkpolicies).
+if out="$(as_tenant -n "$NS_A" delete networkpolicy tenant-default-deny 2>&1)"; then
+  bad "tenant may delete the replicated NetworkPolicy tenant-default-deny"
+elif printf '%s' "$out" | grep -qiF 'global capsule replication'; then
+  ok "tenant may not delete the replicated NetworkPolicy tenant-default-deny"
+elif printf '%s' "$out" | grep -qiF 'capsule replication'; then
+  ok "tenant may not delete the replicated NetworkPolicy tenant-default-deny (note: $out)"
+else
+  ok "tenant may not delete the replicated NetworkPolicy tenant-default-deny (denied, but by something other than the replication webhook: $out)"
+fi
+
+cat > "$WORK/allow-all.yaml" <<EOF
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ${PROBE}-allow
+  namespace: $NS_A
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from:
+        - namespaceSelector: {}
+  egress:
+    - {}
+EOF
+expect_denied "tenant may not create a NetworkPolicy" "forbidden" \
+  apply -f "$WORK/allow-all.yaml"
+
+# ------------------------------------------------------- tenant RBAC boundary
+# 5. Cert-manager, ESO SecretStore writes, EndpointSlices/Endpoints writes and
+# resource.k8s.io are deliberately outside tenant-workloads; deployments and
+# HTTPRoutes are inside it.
+for r in certificates.cert-manager.io issuers.cert-manager.io \
+         secretstores.external-secrets.io endpointslices.discovery.k8s.io \
+         endpoints resourceclaims.resource.k8s.io; do
+  if as_tenant -n "$NS_A" auth can-i create "$r" >/dev/null 2>&1; then
+    bad "tenant may create $r in $NS_A"
+  else
+    ok "tenant may not create $r in $NS_A"
+  fi
+done
+for r in deployments.apps httproutes.gateway.networking.k8s.io; do
+  if as_tenant -n "$NS_A" auth can-i create "$r" >/dev/null 2>&1; then
+    ok "tenant may create $r in $NS_A"
+  else
+    bad "tenant may not create $r in $NS_A"
+  fi
+done
+
+# 6. The identity Argo syncs tenant Applications as holds the same role.
+if kc auth can-i create networkpolicies -n "$NS_A" \
+    --as "system:serviceaccount:$ARGO_NS:deployer" >/dev/null 2>&1; then
+  bad "$ARGO_NS:deployer may create NetworkPolicies in $NS_A"
+else
+  ok "$ARGO_NS:deployer may not create NetworkPolicies in $NS_A"
+fi
+if kc auth can-i create deployments.apps -n "$NS_A" \
+    --as "system:serviceaccount:$ARGO_NS:deployer" >/dev/null 2>&1; then
+  ok "$ARGO_NS:deployer may create Deployments in $NS_A"
+else
+  bad "$ARGO_NS:deployer may not create Deployments in $NS_A (tenant-workloads RoleBinding missing?)"
+fi
+
+if as_tenant -n "$NS_A" auth can-i get pods >/dev/null 2>&1; then
+  ok "tenant may read pods in $NS_A"
+else
+  bad "tenant may not read pods in $NS_A (tenant-workloads RoleBinding missing?)"
 fi
 if as_tenant -n openbao auth can-i get pods >/dev/null 2>&1; then
   bad "tenant may read pods in openbao"
@@ -208,17 +339,12 @@ if as_tenant -n argocd auth can-i get secrets >/dev/null 2>&1; then
 else
   ok "tenant may not read Secrets in argocd"
 fi
-if as_tenant auth can-i create namespaces >/dev/null 2>&1; then
-  bad "tenant may create Namespaces"
-else
-  ok "tenant may not create Namespaces"
-fi
-if as_tenant -n "$NS_DEFAULT" auth can-i update resourcequotas >/dev/null 2>&1; then
+if as_tenant -n "$NS_A" auth can-i update resourcequotas >/dev/null 2>&1; then
   bad "tenant may update its ResourceQuota"
 else
   ok "tenant may not update its ResourceQuota"
 fi
-if as_tenant -n "$NS_DEFAULT" auth can-i update limitranges >/dev/null 2>&1; then
+if as_tenant -n "$NS_A" auth can-i update limitranges >/dev/null 2>&1; then
   bad "tenant may update its LimitRange"
 else
   ok "tenant may not update its LimitRange"
@@ -230,28 +356,21 @@ else
 fi
 
 # ------------------------------------------------------- admission denials
-# expect_denied <description> <expected substring> <kubectl args...>
-expect_denied() {
-  local desc="$1" want="$2" out
-  shift 2
-  if out="$(as_tenant "$@" 2>&1)"; then
-    bad "$desc (request was accepted)"
-  elif printf '%s' "$out" | grep -qiE -- "$want"; then
-    ok "$desc"
-  else
-    bad "$desc (refused for the wrong reason: $out)"
-  fi
-}
-
-# A PSA-restricted, quota-sized pod template. $2 is extra spec-level YAML.
+# A PSA-restricted, quota-sized pod template. $2 is extra spec-level YAML, $3
+# an exact CPU request/limit (used by the tenant-wide quota probe), and $4 the
+# namespace (which defaults to the first throwaway namespace).
 restricted_pod() {
-  local name="$1" extra="${2:-}"
+  local name="$1" extra="${2:-}" cpu="${3:-}" ns="${4:-$NS_DEFAULT}"
+  local req_cpu="20m" lim_cpu="100m" req_mem="16Mi" lim_mem="32Mi"
+  if [ -n "$cpu" ]; then
+    req_cpu="$cpu"; lim_cpu="$cpu"; req_mem="64Mi"; lim_mem="64Mi"
+  fi
   cat <<EOF
 apiVersion: v1
 kind: Pod
 metadata:
   name: $name
-  namespace: $NS_DEFAULT
+  namespace: $ns
 spec:
   restartPolicy: Never
   automountServiceAccountToken: false
@@ -272,32 +391,71 @@ spec:
           drop: ["ALL"]
       resources:
         requests:
-          cpu: 20m
-          memory: 16Mi
+          cpu: "$req_cpu"
+          memory: "$req_mem"
         limits:
-          cpu: 100m
-          memory: 32Mi
+          cpu: "$lim_cpu"
+          memory: "$lim_mem"
 $extra
 EOF
 }
 
 # gVisor injection: create a plain pod as the tenant, then read it back.
 restricted_pod "${PROBE}-rc" > "$WORK/rc.yaml"
-CREATED=1
 if as_tenant apply -f "$WORK/rc.yaml" >/dev/null 2>"$WORK/rc.err"; then
-  rc="$(kc -n "$NS_DEFAULT" get pod "${PROBE}-rc" -o jsonpath='{.spec.runtimeClassName}' 2>/dev/null)"
+  rc="$(kc -n "$NS_A" get pod "${PROBE}-rc" -o jsonpath='{.spec.runtimeClassName}' 2>/dev/null)"
   if [ "$rc" = "gvisor" ]; then
     ok "pod got runtimeClassName gvisor from the MutatingAdmissionPolicy"
   else
     bad "pod runtimeClassName is '$rc', expected gvisor"
   fi
-  if kc -n "$NS_DEFAULT" wait --for=condition=Ready "pod/${PROBE}-rc" --timeout=180s >/dev/null 2>&1; then
+  if kc -n "$NS_A" wait --for=condition=Ready "pod/${PROBE}-rc" --timeout=180s >/dev/null 2>&1; then
     ok "gVisor pod becomes Ready"
   else
     bad "gVisor pod did not become Ready (is the runsc handler installed on every node?)"
   fi
 else
   bad "could not create a plain pod as the tenant: $(cat "$WORK/rc.err")"
+fi
+
+# 7. Placement: spec.nodeName bypasses the scheduler, the mutation pins every
+# tenant pod to the cloud nodes, and externalIPs would publish a Service past
+# the edge.
+restricted_pod "${PROBE}-nodename" "  nodeName: plat-home" > "$WORK/nodename.yaml"
+expect_denied "pod pinning itself to plat-home via spec.nodeName is refused" "spec.nodeName" \
+  apply -f "$WORK/nodename.yaml"
+
+sel="$(kc -n "$NS_A" get pod "${PROBE}-rc" -o jsonpath='{.spec.nodeSelector}' 2>/dev/null)"
+if printf '%s' "$sel" | grep -qF '"2143.me/site":"cloud"'; then
+  ok "tenant pod is pinned to 2143.me/site=cloud"
+else
+  bad "tenant pod nodeSelector is '$sel', expected 2143.me/site=cloud"
+fi
+
+cat > "$WORK/externalip.yaml" <<EOF
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${PROBE}-eip
+  namespace: $NS_A
+spec:
+  type: ClusterIP
+  externalIPs:
+    - 192.0.2.1
+  selector:
+    app: verify
+  ports:
+    - port: 80
+      targetPort: 80
+EOF
+expect_denied "Service with externalIPs is refused" "externalIPs" \
+  apply -f "$WORK/externalip.yaml"
+
+# 8. The sandbox is real: the sentry's own banner, not just the field.
+if kc -n "$NS_A" exec "${PROBE}-rc" -- dmesg 2>/dev/null | grep -qi 'gvisor'; then
+  ok "the tenant pod runs on gVisor (dmesg banner)"
+else
+  bad "tenant pod dmesg does not mention gVisor; runtimeClassName alone is not proof"
 fi
 
 # crun, not runc: the class must exist, or the RuntimeClass admission plugin
@@ -322,7 +480,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: ${PROBE}-np
-  namespace: $NS_DEFAULT
+  namespace: $NS_A
 spec:
   type: NodePort
   selector:
@@ -339,7 +497,7 @@ apiVersion: v1
 kind: Pod
 metadata:
   name: ${PROBE}-big
-  namespace: $NS_DEFAULT
+  namespace: $NS_A
 spec:
   restartPolicy: Never
   automountServiceAccountToken: false
@@ -365,8 +523,76 @@ spec:
           cpu: "100"
           memory: 256Gi
 EOF
-expect_denied "oversized pod is refused by quota or LimitRange" "exceeded|maximum" \
+expect_denied "oversized pod is refused by quota or LimitRange" "exceeded|exceeds|maximum" \
   apply -f "$WORK/big.yaml"
+
+# ------------------------------------------------------------ tenant quota
+# 9. The Tenant's budget is one ledger shared by every namespace: a pod that
+# fits in $NS_A must make the same pod in $NS_B exceed the total.
+millicores() {
+  awk -v q="$1" 'BEGIN {
+    if (q ~ /m$/) { sub(/m$/, "", q); printf "%d\n", q + 0 }
+    else if (q ~ /^[0-9]+(\.[0-9]+)?$/) { printf "%d\n", q * 1000 }
+    else { exit 1 }
+  }'
+}
+
+GRQ=""
+if kc get globalresourcequota "t-$TENANT-budget" >/dev/null 2>&1; then
+  GRQ="t-$TENANT-budget"
+else
+  # The Tenant rule name is stable, but discover the generated object rather
+  # than assume it.
+  mapfile -t GRQS < <(kc get globalresourcequotas \
+    -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null)
+  for g in "${GRQS[@]:-}"; do
+    case "$g" in
+      "t-$TENANT-"*) GRQ="$g"; break ;;
+    esac
+  done
+fi
+
+if [ -z "$GRQ" ]; then
+  skip "tenant-wide quota check (no GlobalResourceQuota named t-$TENANT-*)"
+else
+  H_raw="$(kc get globalresourcequota "$GRQ" -o jsonpath='{.spec.quota.hard.requests\.cpu}' 2>/dev/null)"
+  [ -n "$H_raw" ] || H_raw="$(kc get globalresourcequota "$GRQ" \
+    -o jsonpath='{.status.total.hard.requests\.cpu}' 2>/dev/null)"
+  M_raw="$(kc -n "$NS_A" get limitrange tenant-limits -o jsonpath='{.spec.limits[0].max.cpu}' 2>/dev/null)"
+  H=""; M=""
+  [ -n "$H_raw" ] && H="$(millicores "$H_raw")"
+  [ -n "$M_raw" ] && M="$(millicores "$M_raw")"
+  if [ -z "$H" ] || [ -z "$M" ]; then
+    skip "tenant-wide quota check (could not read ${GRQ}'s requests.cpu or the LimitRange max)"
+  else
+    X=$((H * 6 / 10))
+    [ "$M" -lt "$X" ] && X="$M"
+    if [ "$X" -le 0 ]; then
+      skip "tenant-wide quota check (H=${H}m, M=${M}m: no room to allocate)"
+    elif [ $((X * 2)) -le "$H" ]; then
+      skip "tenant-wide quota check (2*${X}m fits in the ${H}m budget, so the second pod is not expected to fail)"
+    else
+      restricted_pod "${PROBE}-q1" "" "${X}m" > "$WORK/q1.yaml"
+      if as_tenant apply -f "$WORK/q1.yaml" >/dev/null 2>"$WORK/q1.err"; then
+        ok "tenant-wide quota accepts a ${X}m pod in $NS_A"
+        # Same spec as q1, in the other namespace.
+        restricted_pod "${PROBE}-q2" "" "${X}m" "$NS_B" > "$WORK/q2.yaml"
+        if out="$(as_tenant apply -f "$WORK/q2.yaml" 2>&1)"; then
+          bad "a second ${X}m pod in $NS_B was accepted; $GRQ is not shared across namespaces"
+        elif printf '%s' "$out" | grep -qE 'exceeds GlobalResourceQuota|exceeded quota'; then
+          ok "a second ${X}m pod in $NS_B is refused by the tenant-wide quota"
+        else
+          bad "the second pod in $NS_B was refused for the wrong reason: $out"
+        fi
+      else
+        bad "tenant-wide quota refused a ${X}m pod in $NS_A: $(cat "$WORK/q1.err")"
+        skip "the second pod's tenant-wide quota check (the first pod was refused)"
+      fi
+      kc -n "$NS_A" delete pod "${PROBE}-q1" --ignore-not-found --wait=false >/dev/null 2>&1
+      kc -n "$NS_B" delete pod "${PROBE}-q2" --ignore-not-found --wait=false >/dev/null 2>&1
+    fi
+  fi
+fi
 
 # ------------------------------------------------------------------ isolation
 # The probe runs as the tenant, so it gets gVisor and exactly the egress a
@@ -374,14 +600,14 @@ expect_denied "oversized pod is refused by quota or LimitRange" "exceeded|maximu
 restricted_pod "$PROBE" > "$WORK/probe.yaml"
 if ! as_tenant apply -f "$WORK/probe.yaml" >/dev/null 2>&1; then
   bad "could not create the isolation probe"
-elif ! kc -n "$NS_DEFAULT" wait --for=condition=Ready "pod/$PROBE" --timeout=180s >/dev/null 2>&1; then
+elif ! kc -n "$NS_A" wait --for=condition=Ready "pod/$PROBE" --timeout=180s >/dev/null 2>&1; then
   bad "isolation probe did not become Ready"
 else
   ok "isolation probe is Ready"
 
   # connected <host> <port>: success means a TCP connection completed.
   connected() {
-    kc -n "$NS_DEFAULT" exec "$PROBE" -- \
+    kc -n "$NS_A" exec "$PROBE" -- \
       timeout 6 nc -w 4 "$1" "$2" >/dev/null 2>&1
   }
 
@@ -407,10 +633,15 @@ else
   fi
 
   if [ -n "$OTHER_TENANT" ]; then
-    other_ip="$(kc -n "t-$OTHER_TENANT-web" get pods \
-      -o jsonpath='{.items[0].status.podIP}' 2>/dev/null || true)"
+    other_ns="$(kc get namespaces -l "2143.me/tenant=$OTHER_TENANT" \
+      -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
+    other_ip=""
+    if [ -n "$other_ns" ]; then
+      other_ip="$(kc -n "$other_ns" get pods \
+        -o jsonpath='{.items[0].status.podIP}' 2>/dev/null || true)"
+    fi
     if [ -z "$other_ip" ]; then
-      skip "no pod in t-$OTHER_TENANT-web for the cross-tenant check"
+      skip "no namespace or pod for tenant $OTHER_TENANT's cross-tenant check"
     elif connected "$other_ip" 8080; then
       bad "tenant pod can reach tenant $OTHER_TENANT at $other_ip:8080"
     else
@@ -418,7 +649,7 @@ else
     fi
   fi
 
-  if kc -n "$NS_DEFAULT" exec "$PROBE" -- \
+  if kc -n "$NS_A" exec "$PROBE" -- \
       timeout 10 nslookup example.com >/dev/null 2>&1; then
     ok "tenant pod resolves external names through cluster DNS"
   else
@@ -440,6 +671,19 @@ elif ! kc api-resources --api-group=argoproj.io 2>/dev/null | grep -q '^applicat
 elif ! kc -n argocd get appproject "$TENANT" >/dev/null 2>&1; then
   skip "AppProject $TENANT does not exist yet"
 else
+  dests="$(kc -n argocd get appproject "$TENANT" \
+    -o jsonpath='{range .spec.destinations[*]}{.namespace}{"\n"}{end}')"
+  if printf '%s\n' "$dests" | grep -qxF "t-$TENANT-*"; then
+    ok "AppProject $TENANT allows destinations t-$TENANT-*"
+  else
+    bad "AppProject $TENANT does not allow t-$TENANT-* (destinations: $(printf '%s' "$dests" | tr '\n' ' '))"
+  fi
+  if printf '%s\n' "$dests" | grep -qxF "!t-$TENANT-argo"; then
+    ok "AppProject $TENANT denies its own Argo namespace t-$TENANT-argo"
+  else
+    bad "AppProject $TENANT does not exclude t-$TENANT-argo (destinations: $(printf '%s' "$dests" | tr '\n' ' '))"
+  fi
+
   repo="$(kc -n argocd get appproject "$TENANT" -o jsonpath='{.spec.sourceRepos[0]}')"
   cat > "$WORK/argocd-app.yaml" <<EOF
 apiVersion: argoproj.io/v1alpha1
