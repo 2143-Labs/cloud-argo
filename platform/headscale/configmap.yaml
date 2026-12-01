@@ -7,6 +7,11 @@
 #
 # Tenants get 100.64.0.0/10 addresses and exactly one useful destination: the
 # kube API, directly on 6443 or through capsule-proxy on 30901.
+#
+# Membership is OIDC-driven end to end: a person in a tenant's Pocket ID group
+# may join (oidc.allowed_groups), and every personal device reaches the API
+# (autogroup:member in the policy). Adding or removing a member is a Pocket ID
+# change only; nothing per person lives in this file.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -120,11 +125,10 @@ data:
       use_expiry_from_token: false
       # Fail fast rather than silently falling back to CLI-created users.
       only_start_if_oidc_is_available: true
-      # Only platform admins may join the tailnet. A tenant's devices are
-      # admitted by adding the tenant's Pocket ID group here as well, e.g.
-      #   - tenant-canary
-      # headscale has no wildcard group matching, so one line per tenant; the
-      # ACL below is what limits what those devices can reach.
+      # Who may join: platform admins and the members of each tenant's Pocket
+      # ID group. headscale has no wildcard group matching, so one line per
+      # tenant (added with the tenant, never per person); the ACL below is
+      # what limits what those devices can reach.
       allowed_groups:
         - platform-admins
         - tenant-timestone-admin
@@ -136,18 +140,7 @@ data:
     {
       "groups": {
         // Platform admins: full tailnet access, every port, both directions.
-        "group:platform-admins": ["john@2143.me"],
-
-        // One group per friend tenant. The tenant onboarding adds the member's
-        // Pocket ID email here and the group to allowed_groups above. The empty
-        // template below is intentional: an empty group matches nobody, so it
-        // is safe to keep in git.
-        "group:tenant-canary": [],
-        // Filled with each member's headscale user (their Pocket ID email, as
-        // `headscale users list` shows it) after their first tailnet login;
-        // until then they can join but reach nothing.
-        "group:tenant-timestone": [],
-        "group:tenant-ewan": []
+        "group:platform-admins": ["john@2143.me"]
       },
       "tagOwners": {
         // Only admins may tag a node as a control-plane API endpoint. A tenant
@@ -162,26 +155,21 @@ data:
           "dst": ["*:*"]
         },
 
-        // Tenants reach the Kubernetes API on plat-bos/plat-nyc and nothing
-        // else: 6443 is the API server, 30901 is capsule-proxy in front of it
-        // (lets `kubectl get ns` list the tenant's own namespaces). There is no
-        // rule between tenants and no rule from a tenant to anything else, so
-        // they cannot see each other or the platform's other services. kubectl
-        // then authenticates through Pocket ID (kube-apiserver OIDC) and RBAC
-        // decides what the identity may do.
+        // Every personal (untagged) device reaches the Kubernetes API on
+        // plat-bos/plat-nyc and nothing else: 6443 is the API server, 30901 is
+        // capsule-proxy in front of it (lets `kubectl get ns` list the tenant's
+        // own namespaces). Only people in allowed_groups can have a device
+        // here, and every tenant gets the same two ports, so one rule for all
+        // of them loses nothing against per-tenant groups. There is no rule
+        // between members and no rule to anything else, so tenants cannot see
+        // each other or the platform's other services. kubectl then
+        // authenticates through Pocket ID (kube-apiserver OIDC) and RBAC
+        // decides what the identity may do; a device whose owner has left the
+        // Pocket ID group still reaches the ports but carries no tenant rights
+        // there (offboarding deletes the device anyway).
         {
           "action": "accept",
-          "src": ["group:tenant-canary"],
-          "dst": ["tag:kube-api:6443", "tag:kube-api:30901"]
-        },
-        {
-          "action": "accept",
-          "src": ["group:tenant-timestone"],
-          "dst": ["tag:kube-api:6443", "tag:kube-api:30901"]
-        },
-        {
-          "action": "accept",
-          "src": ["group:tenant-ewan"],
+          "src": ["autogroup:member"],
           "dst": ["tag:kube-api:6443", "tag:kube-api:30901"]
         }
       ]

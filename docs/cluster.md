@@ -83,8 +83,9 @@ on the home LAN; the headscale ACL then decides which tailnet users reach it.
   its own, at any depth.
 - A tenant with `wildcardTLS` also gets its own `*.<tenant>.cloud` A records
   ([tenancy.md](tenancy.md) explains why).
-- `kube.cloud.2143.me` is not in public DNS. headscale's `extra_records` serve it to tailnet
-  clients as `100.64.0.1`. MagicDNS answers only the first record, so it does not fail over by
+- `kube.cloud.2143.me` has no record of its own, so in public DNS the wildcard answers it with the
+  edges; that is what lets capsule-proxy's Let's Encrypt certificate pass HTTP-01. headscale's
+  `extra_records` serve it to tailnet clients as `100.64.0.1`. MagicDNS answers only the first record, so it does not fail over by
   itself; `platform/headscale/configmap.yaml` describes the manual failover.
 - The deSEC token that cert-manager uses has a default no-write policy, plus one TXT write policy
   per `_acme-challenge.<name>.cloud`. Add a policy when a wildcard tenant is added, and remove it

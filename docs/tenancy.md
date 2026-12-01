@@ -15,7 +15,7 @@ under the others:
 |Network|default-deny in both directions for each tenant namespace; only DNS, intra-tenant and internet egress are allowed; tenants have no NetworkPolicy writes|`charts/tenant/templates/baseline.yaml`, `platform/rbac/tenant-workloads.yaml`|
 |Quota and API|one tenant-wide quota, a LimitRange in each namespace, RBAC by OIDC group through the Capsule Tenant, one Argo CD AppProject per tenant|`charts/tenant/templates/{tenant,baseline,appproject}.yaml`, `platform/rbac/tenant-workloads.yaml`|
 |Bandwidth (optional)|per-pod ingress and egress cap|`platform/policy/tenant-bandwidth.yaml`|
-|Tailnet|headscale ACL: a tenant group reaches `tag:kube-api` on 6443 and 30901 (capsule-proxy) and nothing else|`platform/headscale/configmap.yaml`|
+|Tailnet|only members of a tenant's Pocket ID group may join; every personal device reaches `tag:kube-api` on 6443 and 30901 (capsule-proxy) and nothing else|`platform/headscale/configmap.yaml`|
 
 Tenants never run on the home node:
 
@@ -47,7 +47,6 @@ those items are closed, treat a tenant as a trusted friend, not as an untrusted 
 |Gateway|`t-<t>`, in `traefik`|
 |Wildcard host|`*.<t>.cloud.2143.me`; its Certificate and Secret are both named `t-<t>-wildcard-tls`|
 |OpenBao namespace|`t-<t>` (KV `kv/`, role `eso` for ESO, role `tenant` for people)|
-|headscale ACL group|`group:tenant-<t>`|
 |Git repository|`https://github.com/2143-Labs/tenant-<t>.git`|
 
 ## What a tenant gets
@@ -147,6 +146,9 @@ merge rights (the repo change). Each step says who.
 3. The other clients (`cloud-kube`, `cloud-headscale`, `cloud-argocd`) are shared by every tenant.
    Change nothing on them.
 
+Everything a person needs follows from that group membership; see
+[Adding or removing a member](#adding-or-removing-a-member).
+
 ### 2. Git repository (owner)
 
 1. Create `2143-Labs/tenant-<t>`. Make it public: Argo reads it without credentials, and secrets
@@ -185,7 +187,7 @@ every renewal.
 
 ### 4. The tenant change (pull request)
 
-One pull request with four files:
+One pull request with four files, all per tenant; nothing in git is per person:
 
 1. **`tenants/<t>.yaml`:** copy `tenants/timestone.yaml` or `tenants/ewan.yaml`. Set:
    - `tenant`, `oidcGroup: tenant-<t>-admin`;
@@ -202,19 +204,9 @@ One pull request with four files:
 
    Capsule only treats the owner groups listed there as tenants; without this line the Tenant is
    created but its group cannot create namespaces.
-3. **`platform/headscale/configmap.yaml`:**
-   - add `tenant-<t>-admin` to `oidc.allowed_groups`;
-   - add an empty `"group:tenant-<t>": []` under `groups`;
-   - add the ACL rule, with both ports: 6443 for the API and 30901 for capsule-proxy.
-
-   ```json
-   {
-     "action": "accept",
-     "src": ["group:tenant-<t>"],
-     "dst": ["tag:kube-api:6443", "tag:kube-api:30901"]
-   }
-   ```
-
+3. **`platform/headscale/configmap.yaml`:** add `tenant-<t>-admin` to `oidc.allowed_groups`. That
+   is the only headscale change: the ACL already lets every member's device reach the API on 6443
+   and 30901, and nothing else.
 4. **`platform/headscale/deployment.yaml`:** increment the annotation `2143.me/config-revision`.
    headscale does not watch its ConfigMap; the annotation change restarts the pod.
 
@@ -281,92 +273,21 @@ then proves the slice from inside them, so it exercises the same admission path 
 `kubectl create ns` and `kubectl apply` take. For a wildcard tenant, also check that
 `kubectl -n traefik get certificate t-<t>-wildcard-tls` is Ready.
 
-### 7. Tailnet and kubeconfig (friend, then owner)
+### 7. Prove a member's access (friend)
 
-1. The friend installs tailscale and `kubelogin`:
-   - Homebrew: `brew install int128/kubelogin/kubelogin`;
-   - krew: `kubectl krew install oidc-login`;
-   - Nix: `kubelogin-oidc`.
-2. The friend joins and signs in with Pocket ID:
+The first member follows [Adding or removing a member](#adding-or-removing-a-member), then
+proves it:
 
-   ```bash
-   tailscale up --login-server https://net.cloud.2143.me
-   ```
-
-   Keep tailscale's DNS on (the default, `--accept-dns`): `kube.cloud.2143.me` exists only in the
-   tailnet's MagicDNS. Their device joins but can reach nothing until the next step.
-3. The owner finds their headscale user:
-
-   ```bash
-   kubectl --context platform-admin -n headscale exec deploy/headscale -- headscale users list
-   ```
-
-4. In a pull request:
-   - add the user's email, exactly as listed, to `"group:tenant-<t>"` in
-     `platform/headscale/configmap.yaml`;
-   - bump `2143.me/config-revision`;
-   - merge.
-5. Send them this kubeconfig. Its server is capsule-proxy, so `kubectl get ns` lists exactly the
-   namespaces the tenant owns. Get capsule-proxy's CA, which is public, from its TLS Secret:
-
-   ```bash
-   kubectl --context platform-admin -n capsule-system get secret capsule-proxy \
-     -o jsonpath='{.data.ca\.crt}' | base64 -w0
-   ```
-
-   cert-manager issues that Secret (Certificate `capsule-proxy-serving-cert`, signed by the
-   self-signed `capsule-proxy-selfsigned-ca`); its `ca.crt` is public, `tls.key` is not.
-
-   ```yaml
-   apiVersion: v1
-   kind: Config
-   clusters:
-     - name: cloud
-       cluster:
-         server: https://kube.cloud.2143.me:30901
-         certificate-authority-data: <capsule-proxy ca.crt, base64>
-   contexts:
-     - name: cloud-<t>
-       context:
-         cluster: cloud
-         user: oidc
-         namespace: t-<t>-<ns>
-   current-context: cloud-<t>
-   users:
-     - name: oidc
-       user:
-         exec:
-           apiVersion: client.authentication.k8s.io/v1beta1
-           interactiveMode: IfAvailable
-           command: kubectl
-           args:
-             - oidc-login
-             - get-token
-             - --oidc-issuer-url=https://au.2143.me
-             - --oidc-client-id=098b557c-c4f5-4c7d-89af-cf97ef653114
-             - --oidc-extra-scope=groups
-             - --oidc-extra-scope=email
-             - --oidc-redirect-url=http://localhost:8000
-   ```
-
-   `namespace:` is the first namespace they create. The redirect must stay `http://localhost:8000`,
-   the one registered on `cloud-kube`. The first command opens a browser and may time out while
-   they log in; running it again works.
-6. The same file also works with `server: https://kube.cloud.2143.me:6443` and the cluster CA from
-   `kubectl --context platform-admin -n default get cm kube-root-ca.crt -o jsonpath='{.data.ca\.crt}' | base64 -w0`,
-   if the proxy path is unavailable. Then `kubectl get ns` only answers by name
-   (`kubectl get ns t-<t>-<ns>`): listing namespaces is cluster-scoped, so the API refuses it.
-7. The friend proves it:
-   - `kubectl auth whoami` shows `oidc:<their username>` with group `oidc:tenant-<t>-admin`;
-   - `kubectl get ns` lists their namespaces and no one else's; on the 6443 path it answers only
-     for a name they give it;
-   - `kubectl create ns t-<t>-smoke` works and `kubectl delete ns t-<t>-smoke` removes it;
-   - `kubectl get pods` works in a namespace they created.
+- `kubectl auth whoami` shows `oidc:<their username>` with group `oidc:tenant-<t>-admin`;
+- `kubectl get ns` lists their namespaces and no one else's;
+- `kubectl create ns t-<t>-smoke` works and `kubectl delete ns t-<t>-smoke` removes it;
+- `kubectl get pods` works in a namespace they created.
 
 ### 8. Hand-off message (owner)
 
 Tell the friend:
 
+- the member steps below (tailnet, kubeconfig);
 - their repository, and how to create namespaces: `kubectl create ns t-<t>-<name>`, up to
   `maxNamespaces` of them;
 - their hostnames;
@@ -388,9 +309,64 @@ Record the tenant on the operator board.
 |Bandwidth|Set or clear `bandwidth`. It is stamped on namespaces created afterwards; existing namespaces keep the old value, and recreating one deletes its volumes.|
 |New concrete hostname|Add it to `hostnames`. DNS is covered by the platform wildcard. A new listener and an HTTP-01 Certificate appear; on a wildcard tenant the Gateway uses DNS-01 for every listener.|
 |Turn on `wildcardTLS`|Make the two deSEC changes in step 3, then set `wildcardTLS: true`. The Gateway's issuer annotation switches every listener to DNS-01, because a Gateway carries one issuer annotation.|
-|Another member|Add them to the Pocket ID group. After their first tailnet login, add their headscale user to `group:tenant-<t>` and bump the revision.|
+|Another member|Add them to the Pocket ID group `tenant-<t>-admin`. Nothing else; see [Adding or removing a member](#adding-or-removing-a-member).|
 |Another repository|Add its exact URL to `repos`.|
 |Node reinstalled with a new podCIDR|Update `edge.sources` in `charts/tenant/values.yaml`, following its comment. Otherwise the edge-to-pod path breaks on that node while intra-tenant traffic keeps working.|
+
+## Adding or removing a member
+
+A member is a person in a tenant's Pocket ID group. Membership is the only per-person state: the
+API server, Capsule, Argo CD, OpenBao and headscale all read the `groups` claim, and the tailnet
+ACL admits every personal device to the API ports. Nothing in git changes per person.
+
+**Add (owner):** in Pocket ID at `au.2143.me`, create their user if they have none and add them to
+`tenant-<t>-admin`. If they should push to the tenant repository, add them as a collaborator
+there too (GitHub is not driven by Pocket ID):
+
+```bash
+gh api -X PUT repos/2143-Labs/tenant-<t>/collaborators/<github-user> -f permission=push
+```
+
+**Then the member, on their own machine:**
+
+1. Install tailscale, and `kubelogin`:
+   - Homebrew: `brew install int128/kubelogin/kubelogin`;
+   - krew: `kubectl krew install oidc-login`;
+   - Nix: `kubelogin-oidc`.
+2. Join the tailnet and sign in with Pocket ID:
+
+   ```bash
+   tailscale up --login-server https://net.cloud.2143.me
+   ```
+
+   Keep tailscale's DNS on (the default, `--accept-dns`): on the tailnet, `kube.cloud.2143.me`
+   resolves to the API nodes.
+3. Fetch the shared kubeconfig. It is the same file for every member of every tenant: the server
+   is capsule-proxy with a Let's Encrypt certificate, so there is no CA to embed, and login is
+   Pocket ID through `kubelogin`.
+
+   ```bash
+   curl -fsSLo ~/.kube/cloud.yaml https://raw.githubusercontent.com/2143-Labs/cloud-argo/main/docs/kubeconfig.yaml
+   export KUBECONFIG=~/.kube/cloud.yaml
+   kubectl get ns                                  # opens a browser for Pocket ID the first time
+   kubectl config set-context --current --namespace t-<t>-<ns>
+   ```
+
+   The first command may time out while they log in; running it again works. The redirect must
+   stay `http://localhost:8000`, the one registered on `cloud-kube`.
+4. OpenBao and Argo CD: sign in with Pocket ID at `https://bao.cloud.2143.me/ui/` (namespace
+   `t-<t>`, method OIDC, role `tenant`) and `https://argo.cloud.2143.me`.
+
+**Fallback without capsule-proxy:** the same file works with
+`server: https://kube.cloud.2143.me:6443` plus the k3s cluster CA as `certificate-authority-data`
+(`kubectl --context platform-admin -n default get cm kube-root-ca.crt -o jsonpath='{.data.ca\.crt}' | base64 -w0`).
+Then `kubectl get ns` only answers by name (`kubectl get ns t-<t>-<ns>`): listing namespaces is
+cluster-scoped, so the API refuses it.
+
+**Remove (owner):** take them out of `tenant-<t>-admin` in Pocket ID; new logins to the API, Argo,
+OpenBao and the tailnet stop at once, and a kubectl token already issued stays valid until it
+expires. Then delete their devices and headscale user (offboarding step 1 shows the commands),
+and remove any GitHub collaborator access.
 
 ## Offboarding
 
@@ -432,8 +408,7 @@ everything in them. That is the point of no return for data, so step 2 comes fir
    - delete `tenants/<t>.yaml`;
    - remove `oidc:tenant-<t>-admin` from `manager.options.users` in
      `platform/capsule/values.yaml`;
-   - remove `tenant-<t>-admin` from `allowed_groups`, and the `group:tenant-<t>` entry and its ACL
-     rule from the headscale policy;
+   - remove `tenant-<t>-admin` from headscale's `allowed_groups`;
    - bump `2143.me/config-revision`.
 
    Merge it, then delete the generated Application. That prunes the Capsule Tenant, the

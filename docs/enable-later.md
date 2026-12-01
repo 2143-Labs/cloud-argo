@@ -500,10 +500,10 @@ in `platform/headscale/configmap.yaml` and the OpenBao CA in
    also fills `extra_records` (both `kube.cloud.2143.me` A values) and adds
    `tag:kube-api` to them.
 
-4. Tenant admission is part of onboarding (docs/tenancy.md, steps 4 and 7):
-   the group goes into `oidc.allowed_groups`, `group:tenant-<tenant>` gets an
-   ACL rule to `tag:kube-api:6443`, and each member's headscale user is added
-   after their first login, with a config-revision bump each time.
+4. Tenant admission is part of onboarding (docs/tenancy.md, step 4): the
+   tenant's group goes into `oidc.allowed_groups` with a config-revision bump.
+   The ACL lets every personal device reach `tag:kube-api` on 6443 and 30901,
+   so members need no per-person change.
 
 **Rollback:** `git mv` the file back, push, delete the `headscale` Gateway and
 the namespace if desired. The PVC keeps sqlite; node registrations are lost only
@@ -514,7 +514,7 @@ if the PVC is deleted.
 **Files:** none in this repo. The API server's structured authentication
 config lives in dotfiles `nixos/platform/apiserver-oidc.nix` (enabled
 2026-11-29; claims `preferred_username` and `groups`, both prefixed `oidc:`).
-The kubeconfig handed to friends is in docs/tenancy.md, onboarding step 7.
+The kubeconfig friends use is `docs/kubeconfig.yaml` (docs/tenancy.md, "Adding or removing a member").
 
 **Why deferred:** the API server cannot be restarted into OIDC mode until the
 cluster is up, its serving certificates are issued, and the headscale route
