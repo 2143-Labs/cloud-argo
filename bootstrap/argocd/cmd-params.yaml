@@ -15,7 +15,23 @@ data:
   # argocd-server and argocd-application-controller read this file at startup:
   # after changing it, restart both
   #   kubectl -n argocd rollout restart deploy/argocd-server statefulset/argocd-application-controller
+  # The application-set controller reads the applicationsetcontroller.* keys at
+  # startup too:
+  #   kubectl -n argocd delete pod -l app.kubernetes.io/name=argocd-applicationset-controller
   application.namespaces: "t-*-argo"
+  # ApplicationSets in any namespace (Argo CD docs, "ApplicationSet in any
+  # namespace"): the same allowlist for the ApplicationSet controller. A
+  # generated Application is created in the ApplicationSet's namespace, and the
+  # tenant AppProject accepts it only because spec.sourceNamespaces lists that
+  # namespace, so a generator cannot reach project `platform`.
+  applicationsetcontroller.namespaces: "t-*-argo"
+  # SCM providers a pullRequest generator may name in `api`. Only github.com
+  # is allowed; a generator with an empty api defaults to it.
+  applicationsetcontroller.allowed.scm.providers: "https://api.github.com/"
+  # Strict tokenRef mode: a tokenRef may only point at Secrets labelled as SCM
+  # credentials, so tenants cannot make the controller read an unrelated Secret
+  # (the registry pull password, for instance).
+  applicationsetcontroller.enable.tokenref.strict.mode: "true"
   # Server-side diff: Argo asks the API server for a dry-run apply and diffs
   # that, so fields the API server defaults (HTTPRoute rules[].matches,
   # backendRefs group/kind/weight, Application defaults) stop showing as

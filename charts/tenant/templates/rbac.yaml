@@ -10,6 +10,12 @@ are cluster-owned, so the tenant gets Applications and nothing else. With
 gitDeploy.enabled the deployer gets the same Role, so Applications can be
 declared in git and applied by `root` (templates/gitdeploy.yaml).
 
+ApplicationSets are allowed as well, so a tenant can generate its own
+Applications (PR previews through a pullRequest generator). The generated
+Applications land in the tenant's namespace and the AppProject accepts them
+only because spec.sourceNamespaces lists it, so a generator cannot reach
+project `platform`.
+
 Argo syncs the tenant's Applications as the deployer ServiceAccount below, not
 as its own cluster-admin controller (AppProject destinationServiceAccounts).
 The Tenant's additionalRoleBindings binds tenant-workloads to it in every
@@ -32,7 +38,7 @@ metadata:
     {{- include "tenant.labels" . | nindent 4 }}
 rules:
   - apiGroups: ["argoproj.io"]
-    resources: ["applications"]
+    resources: ["applications", "applicationsets"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   # Read-only view of the project the tenant may deploy into, so the CLI can
   # explain a rejected destination.
