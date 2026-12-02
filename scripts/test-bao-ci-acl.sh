@@ -7,8 +7,13 @@
 # admin token (an admin passes every "refused" case wrongly as FAIL):
 #
 #   export BAO_ADDR=https://bao.cloud.2143.me
-#   export BAO_TOKEN=$(bao token create -namespace=t-canary -policy=tenant-admin -ttl=10m -field=token)
+#   export BAO_TOKEN=$(bao token create -orphan -namespace=t-canary -policy=tenant-admin -ttl=10m -field=token)
 #   BAO_NAMESPACE=t-canary scripts/test-bao-ci-acl.sh
+#
+# -orphan matters when the parent token came from an OIDC login: a child token
+# created in t-canary inherits the parent's root-namespace identity entity, and
+# OpenBao 2.6.2 then refuses it everything in t-canary (reproduced on a dev
+# server). An orphan token has no entity.
 #
 # Prints PASS or FAIL per case and exits 1 on any FAIL. Every role it creates
 # is named acl-test* and deleted before it exits.
