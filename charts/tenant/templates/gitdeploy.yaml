@@ -10,6 +10,10 @@ tailnet, no kubectl.
     namespace land in t-<tenant>-web. No resources finalizer, so deleting
     `root` never deletes what it deployed; no ServerSideApply, so client-side
     apply keeps the labels the namespace policy stamps on create.
+    Argo creates only the destination namespace before its dry run; workloads
+    for another new namespace belong in a child Application whose destination
+    is that namespace, or the impersonated dry run is refused (no RoleBinding
+    exists in a namespace that does not exist yet).
   * TenantOwner t-<tenant>-deployer: makes the deployer an owner of Capsule
     Tenant t-<tenant> (selected by the Tenant's permissions.matchOwners,
     tenant.yaml) and,
@@ -51,8 +55,12 @@ spec:
     automated:
       prune: true
       selfHeal: true
+    # refresh: a retry picks up the latest commit, so a fix pushed after a
+    # failed sync applies at the next retry instead of after the failed
+    # revision has used up its retries.
     retry:
       limit: 5
+      refresh: true
       backoff:
         duration: 30s
         factor: 2
