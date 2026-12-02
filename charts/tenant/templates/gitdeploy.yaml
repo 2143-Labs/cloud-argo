@@ -1,0 +1,89 @@
+{{- include "tenant.validate" . -}}
+{{- /*
+Deploy from git (gitDeploy.enabled): the tenant declares namespaces and
+workloads under gitDeploy.path in its repository, and Argo CD applies them. No
+tailnet, no kubectl.
+
+  * Application `root` in t-<tenant>-argo, project <tenant>: syncs
+    gitDeploy.path of the tenant's first repository (recursive) as the
+    deployer ServiceAccount, like every tenant Application. Objects without a
+    namespace land in t-<tenant>-web. No resources finalizer, so deleting
+    `root` never deletes what it deployed; no ServerSideApply, so client-side
+    apply keeps the labels the namespace policy stamps on create.
+  * TenantOwner t-<tenant>-deployer: makes the deployer an owner of Capsule
+    Tenant t-<tenant> (matched by the projectcapsule.dev/tenant label) and,
+    through aggregate, a Capsule user, so Capsule binds it to
+    capsule-namespace-provisioner and lets it create t-<tenant>-<name>
+    namespaces inside the tenant's namespace quota. In those namespaces it
+    holds tenant-workloads and Capsule's namespace deleter, never `admin`.
+  * ClusterRoleBinding to tenant-deployer-namespaces (platform/rbac): `get` on
+    namespaces, because Argo's apply reads a namespace before it creates it.
+
+Capsule's namespace webhook (platform/capsule/values.yaml) and
+tenant-namespace-guard (platform/policy) match the deployer's requests as
+well as the tenant users', so the prefix, ownership and label rules hold for
+both. The AppProject whitelists Namespace (appproject.yaml) and the deployer
+may manage Applications in t-<tenant>-argo (rbac.yaml).
+*/}}
+{{- if .Values.gitDeploy.enabled }}
+{{- $argoNs := include "tenant.argoNamespace" . }}
+{{- $sa := printf "system:serviceaccount:%s:deployer" $argoNs }}
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: root
+  namespace: {{ $argoNs | quote }}
+  labels:
+    {{- include "tenant.labels" . | nindent 4 }}
+spec:
+  project: {{ .Values.tenant | quote }}
+  source:
+    repoURL: {{ first (include "tenant.repos" . | fromYamlArray) | quote }}
+    targetRevision: {{ .Values.gitDeploy.revision | quote }}
+    path: {{ .Values.gitDeploy.path | quote }}
+    directory:
+      recurse: true
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: {{ printf "t-%s-web" .Values.tenant | quote }}
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      limit: 5
+      backoff:
+        duration: 30s
+        factor: 2
+        maxDuration: 5m
+---
+apiVersion: capsule.clastix.io/v1beta2
+kind: TenantOwner
+metadata:
+  name: {{ printf "t-%s-deployer" .Values.tenant | quote }}
+  labels:
+    {{- include "tenant.labels" . | nindent 4 }}
+    projectcapsule.dev/tenant: {{ printf "t-%s" .Values.tenant | quote }}
+spec:
+  kind: ServiceAccount
+  name: {{ $sa | quote }}
+  aggregate: true
+  clusterRoles:
+    - tenant-workloads
+    - capsule-namespace-deleter
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ printf "tenant-%s-deployer-namespaces" .Values.tenant | quote }}
+  labels:
+    {{- include "tenant.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: tenant-deployer-namespaces
+subjects:
+  - kind: ServiceAccount
+    name: deployer
+    namespace: {{ $argoNs | quote }}
+{{- end }}

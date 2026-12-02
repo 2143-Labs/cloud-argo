@@ -14,9 +14,13 @@ once a sync starts.
   * destinationServiceAccounts: syncs run as t-<tenant>-argo:deployer, which
     holds tenant-workloads in every tenant namespace, so a sync can do exactly
     what the tenant can and no more (argocd-cm sync impersonation).
-  * clusterResourceWhitelist is empty: a tenant deploys no cluster-scoped
-    object. The tenant creates its namespaces with kubectl (Capsule), not
-    through Argo.
+  * clusterResourceWhitelist: with gitDeploy.enabled, Namespace only, so the
+    tenant declares its namespaces in git (templates/gitdeploy.yaml). Argo
+    does not police the names; Capsule does, when the deployer's request
+    reaches its namespace webhook (forceTenantPrefix, ownership, the
+    namespace quota), and tenant-namespace-guard keeps the platform labels.
+    Without gitDeploy it is empty and the tenant creates namespaces with
+    kubectl.
   * namespaceResourceBlacklist keeps the guardrails that define the slice
     (quota, LimitRange, network policy) out of the tenant's reach, so a sync
     cannot widen them. Role and RoleBinding are listed too: Argo v3.5.2 can
@@ -52,7 +56,13 @@ spec:
       defaultServiceAccount: {{ printf "%s:deployer" (include "tenant.argoNamespace" .) | quote }}
   sourceNamespaces:
     - {{ include "tenant.argoNamespace" . | quote }}
+  {{- if .Values.gitDeploy.enabled }}
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
+  {{- else }}
   clusterResourceWhitelist: []
+  {{- end }}
   namespaceResourceBlacklist:
     - group: ""
       kind: ResourceQuota

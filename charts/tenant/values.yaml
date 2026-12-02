@@ -117,6 +117,14 @@ registry:
   size: 5Gi
   cleanerThreshold: "0.80"
 
+# Argo CD Application `root` in t-<tenant>-argo that deploys `path` of the
+# tenant's first repository (directory, recursive), and lets that sync create
+# the tenant's namespaces. See docs/tenancy.md and templates/gitdeploy.yaml.
+gitDeploy:
+  enabled: false
+  path: deploy
+  revision: main
+
 # Base domain for the wildcard listener.
 domain: cloud.2143.me
 

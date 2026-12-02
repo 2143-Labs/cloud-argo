@@ -1,0 +1,15 @@
+# `get` on namespaces for each tenant's Argo deployer ServiceAccount, bound per
+# tenant by charts/tenant/templates/gitdeploy.yaml (gitDeploy.enabled).
+#
+# Needed because Argo's apply reads a namespace before it creates it, and a
+# read of a namespace that does not exist yet is only allowed cluster-wide.
+# It exposes a namespace object to a caller who already knows its exact name;
+# there is no list or watch, so the deployer cannot enumerate namespaces.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: tenant-deployer-namespaces
+rules:
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [get]
