@@ -208,10 +208,27 @@ reconciler logged the deSEC policy, delete the failed request so it reissues:
 
 ### 4. Hand-off message (owner)
 
-Point the friend at the README in their repository: it covers the tailnet, the kubeconfig,
-namespaces, hostnames, quota, local-path storage, deploying with an Application in `t-<t>-argo`
-(`project: <t>`), and OpenBao (`https://bao.cloud.2143.me/ui/`, namespace `t-<t>`, method OIDC,
-role `tenant`).
+Send it once the member is in `tenant-<t>-admin` and five minutes have passed (the
+reconciler's run that admits them to the tailnet). Fill in `<t>`:
+
+```text
+Your slice on the 2143 cloud is ready. Everything is in the README at
+https://github.com/2143-Labs/tenant-<t>, under "Getting access". In short:
+
+1. Install kubectl, kubelogin and Tailscale (per-OS commands in the README).
+2. Join the platform tailnet: sudo tailscale up --login-server https://net.cloud.2143.me
+   and sign in with Pocket ID. While connected, all your DNS goes through it and any
+   other tailnet is off; sudo tailscale down undoes that. If you already use the
+   Tailscale app on a Mac, add an account instead (README, step 1).
+3. mkdir -p ~/.kube
+   curl -fsSLo ~/.kube/cloud.yaml https://raw.githubusercontent.com/2143-Labs/cloud-argo/main/docs/kubeconfig.yaml
+   export KUBECONFIG=~/.kube/cloud.yaml
+   kubectl get ns        (opens Pocket ID in a browser; rerun if it times out)
+4. Your namespaces are t-<t>-<name>, up to 5 (kubectl create ns t-<t>-web).
+   Hostnames: *.<t>.cloud.2143.me. Pods must meet the security settings in the README.
+5. Secrets: https://bao.cloud.2143.me/ui/, namespace t-<t>, method OIDC, role tenant, under kv/.
+6. Argo CD: https://argo.cloud.2143.me, project <t>.
+```
 
 Record the tenant on the operator board.
 
@@ -244,35 +261,13 @@ tenant file's `github:` user is invited automatically):
 gh api -X PUT repos/2143-Labs/tenant-<t>/collaborators/<github-user> -f permission=push
 ```
 
-**Then the member, on their own machine:**
-
-1. Install tailscale, and `kubelogin`:
-   - Homebrew: `brew install int128/kubelogin/kubelogin`;
-   - krew: `kubectl krew install oidc-login`;
-   - Nix: `kubelogin-oidc`.
-2. Join the tailnet and sign in with Pocket ID:
-
-   ```bash
-   tailscale up --login-server https://net.cloud.2143.me
-   ```
-
-   Keep tailscale's DNS on (the default, `--accept-dns`): on the tailnet, `kube.cloud.2143.me`
-   resolves to the API nodes.
-3. Fetch the shared kubeconfig. It is the same file for every member of every tenant: the server
-   is capsule-proxy with a Let's Encrypt certificate, so there is no CA to embed, and login is
-   Pocket ID through `kubelogin`.
-
-   ```bash
-   curl -fsSLo ~/.kube/cloud.yaml https://raw.githubusercontent.com/2143-Labs/cloud-argo/main/docs/kubeconfig.yaml
-   export KUBECONFIG=~/.kube/cloud.yaml
-   kubectl get ns                                  # opens a browser for Pocket ID the first time
-   kubectl config set-context --current --namespace t-<t>-<ns>
-   ```
-
-   The first command may time out while they log in; running it again works. The redirect must
-   stay `http://localhost:8000`, the one registered on `cloud-kube`.
-4. OpenBao and Argo CD: sign in with Pocket ID at `https://bao.cloud.2143.me/ui/` (namespace
-   `t-<t>`, method OIDC, role `tenant`) and `https://argo.cloud.2143.me`.
+**Then the member** follows "Getting access" in their tenant repository's README
+(`2143-Labs/tenant-<t>`, from `2143-Labs/tenant-template`): tools per OS, the tailnet (which takes
+over the device's DNS and switches off any other tailnet while connected), the shared kubeconfig
+`docs/kubeconfig.yaml`, and the Argo CD and OpenBao UIs. The kubeconfig's redirect must stay
+`http://localhost:8000`, the one registered on `cloud-kube`. To change those steps, edit the
+template and then each existing tenant repository: the reconciler fills in the name once and never
+updates a README afterwards.
 
 **Fallback without capsule-proxy:** the same file works with
 `server: https://kube.cloud.2143.me:6443` plus the k3s cluster CA as `certificate-authority-data`
