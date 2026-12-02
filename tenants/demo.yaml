@@ -1,5 +1,3 @@
 # Tenant demo. Created by scripts/new-tenant.sh on 2026-12-02. Contract: tenants/README.md.
 tenant: demo
 size: small
-# Deploy from 2143-Labs/tenant-demo deploy/ (gitDeploy, docs/tenancy.md).
-gitDeploy: {enabled: true}
