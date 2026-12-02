@@ -148,6 +148,8 @@ gh api orgs/2143-Labs/hooks/<id>/deliveries --jq '.[0] | [.event, .status_code] 
 2. `kubectl --context platform-admin -n argocd annotate externalsecret argocd-webhook-github force-sync=$(date +%s) --overwrite`
 3. `kubectl --context platform-admin -n argocd delete pod -l app.kubernetes.io/name=argocd-applicationset-controller`
 4. For each hook: `gh api -X PATCH orgs/2143-Labs/hooks/<id>/config -f "config[secret]=<new>"`.
+5. Delete the file from step 1 (`rm -rf` its `mktemp -d` directory). `/tmp` on
+   office is on disk, not tmpfs, so it survives until removed.
 
 Between steps 1 and 4 deliveries fail the signature check (`400`, "HMAC
 verification failed"); polling covers that gap.
