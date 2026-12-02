@@ -112,6 +112,49 @@ creating those Applications from the Argo UI/CLI additionally needs upstream's
 `examples/k8s-rbac/argocd-server-applications` ClusterRole, which is not
 applied yet; the controller itself already has the permissions.
 
+## GitHub push webhooks
+
+Two org-level hooks on `2143-Labs` (push only, JSON) tell Argo CD about a push
+right away, for cloud-argo and every `tenant-*` repo, including future ones:
+
+- `719547399`: `https://argo.cloud.2143.me/api/webhook` goes to argocd-server
+  and refreshes the Applications that track the pushed repo.
+- `719547402`: `https://argo.cloud.2143.me/api/webhook/applicationset` goes to
+  the ApplicationSet controller. `platform/argocd-sso/httproute.yaml` rewrites
+  it to `/api/webhook` on port 7000, the only path the controller serves.
+
+Without them nothing breaks: Argo CD still polls, about every 3 minutes.
+
+**Secret.** The HMAC secret is in OpenBao `platform/argocd/webhook-github`, key
+`secret`. `platform/argocd-sso/webhook-externalsecret.yaml` merges it into
+`argocd-secret` key `webhook.github.secret`. argocd-server reloads it within
+seconds; the ApplicationSet controller reads it only at startup.
+
+**Check** (both need the `admin:org_hook` gh scope:
+`gh auth refresh -h github.com -s admin:org_hook`):
+
+```bash
+gh api orgs/2143-Labs/hooks --jq '.[] | [.id, .config.url] | @tsv'
+gh api orgs/2143-Labs/hooks/<id>/deliveries --jq '.[0] | [.event, .status_code] | @tsv'
+# expect: push	200
+```
+
+**Rotate** (OpenBao needs a platform-admin login against
+`BAO_ADDR=https://bao.cloud.2143.me`):
+
+1. Write a new value, as in the original setup: `openssl rand -hex 32` into a
+   file as `{"secret": "<value>"}`, then
+   `bao kv put -mount=platform argocd/webhook-github @file`.
+2. `kubectl --context platform-admin -n argocd annotate externalsecret argocd-webhook-github force-sync=$(date +%s) --overwrite`
+3. `kubectl --context platform-admin -n argocd delete pod -l app.kubernetes.io/name=argocd-applicationset-controller`
+4. For each hook: `gh api -X PATCH orgs/2143-Labs/hooks/<id>/config -f "config[secret]=<new>"`.
+
+Between steps 1 and 4 deliveries fail the signature check (`400`, "HMAC
+verification failed"); polling covers that gap.
+
+**Disable:** `gh api -X DELETE orgs/2143-Labs/hooks/<id>` for each hook. Argo CD
+goes back to polling.
+
 ## Updating the vendored install
 
 1. Fetch `https://raw.githubusercontent.com/argoproj/argo-cd/<tag>/manifests/install.yaml`.
