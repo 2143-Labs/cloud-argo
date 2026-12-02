@@ -125,6 +125,19 @@ gitDeploy:
   path: deploy
   revision: main
 
+# Scale to zero through the shared KEDA HTTP add-on (apps/keda-http-addon.yaml).
+# When enabled (and wildcardTLS is on), templates/scale-to-zero.yaml sends every
+# *.<tenant>.<domain> host that no tenant HTTPRoute claims to the add-on's
+# interceptor, so a tenant site needs only a Deployment, a Service, an
+# InterceptorRoute and a ScaledObject. `interceptor` names the add-on's proxy
+# Service and pods (release keda-add-ons-http in namespace keda).
+scaleToZero:
+  enabled: false
+  interceptor:
+    namespace: keda
+    service: keda-add-ons-http-interceptor-proxy
+    port: 8080
+
 # Base domain for the wildcard listener.
 domain: cloud.2143.me
 

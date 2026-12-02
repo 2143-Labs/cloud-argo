@@ -12,7 +12,10 @@
 #   * SecretStore writes and ESO generators: the replicated SecretStore is the
 #     only path to OpenBao;
 #   * DaemonSets and resource.k8s.io (devices): no per-node or device access;
-#   * CNPG: CNPG in tenant namespaces is separate work.
+#   * CNPG: CNPG in tenant namespaces is separate work;
+#   * KEDA scaledjobs, triggerauthentications and the legacy
+#     httpscaledobjects: tenants scale through ScaledObjects and
+#     InterceptorRoutes only, narrowed by platform/policy/tenant-keda-guard.yaml.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -74,6 +77,13 @@ rules:
   - apiGroups: [external-secrets.io]
     resources: [secretstores]
     verbs: [get, list, watch]
+  # Scale to zero through the shared KEDA HTTP add-on.
+  - apiGroups: [keda.sh]
+    resources: [scaledobjects]
+    verbs: [get, list, watch, create, update, patch, delete, deletecollection]
+  - apiGroups: [http.keda.sh]
+    resources: [interceptorroutes]
+    verbs: [get, list, watch, create, update, patch, delete, deletecollection]
   - apiGroups: [metrics.k8s.io]
     resources: [pods]
     verbs: [get, list]

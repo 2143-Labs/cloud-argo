@@ -129,6 +129,18 @@ spec:
                       matchLabels:
                         kubernetes.io/metadata.name: {{ .Values.edge.namespace | quote }}
                     podSelector: {}
+              # The shared KEDA HTTP add-on's interceptor, for scale-to-zero
+              # sites. It forwards only requests for this tenant's own hostnames:
+              # platform/policy/tenant-keda-guard.yaml ties every InterceptorRoute
+              # to *.<tenant>.cloud.2143.me.
+              - from:
+                  - namespaceSelector:
+                      matchLabels:
+                        kubernetes.io/metadata.name: {{ .Values.scaleToZero.interceptor.namespace | quote }}
+                    podSelector:
+                      matchLabels:
+                        app.kubernetes.io/name: http-add-on
+                        app.kubernetes.io/component: interceptor
             egress:
               # Cluster DNS only, by pod selector rather than by ClusterIP: the
               # selector matches the CoreDNS pod IPs that the packet carries

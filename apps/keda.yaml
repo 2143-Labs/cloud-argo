@@ -1,0 +1,39 @@
+# KEDA 2.21.1, one shared install for the whole cluster.
+#
+# Tenants use it for scale to zero through the HTTP add-on
+# (apps/keda-http-addon.yaml). A shared autoscaler is acceptable because every
+# pod it creates is still admitted against the tenant's quota; what tenants may
+# ask of it is narrowed by platform/policy/tenant-keda-guard.yaml. Wave -4 puts
+# the CRDs in place before the add-on (wave -3) and the tenants (wave 5).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: keda
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+spec:
+  project: platform
+  sources:
+    - repoURL: https://kedacore.github.io/charts
+      chart: keda
+      targetRevision: 2.21.1
+      helm:
+        releaseName: keda
+        valueFiles:
+          - $values/platform/keda/values.yaml
+    - repoURL: https://github.com/2143-Labs/cloud-argo.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: keda
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true

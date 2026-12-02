@@ -322,13 +322,52 @@ for r in certificates.cert-manager.io issuers.cert-manager.io \
     ok "tenant may not create $r in $NS_A"
   fi
 done
-for r in deployments.apps httproutes.gateway.networking.k8s.io; do
+for r in deployments.apps httproutes.gateway.networking.k8s.io \
+         scaledobjects.keda.sh interceptorroutes.http.keda.sh; do
   if as_tenant -n "$NS_A" auth can-i create "$r" >/dev/null 2>&1; then
     ok "tenant may create $r in $NS_A"
   else
     bad "tenant may not create $r in $NS_A"
   fi
 done
+
+# 5b. The shared KEDA (platform/policy/tenant-keda-guard.yaml): the HTTP
+# add-on's routing table is cluster-wide, so an InterceptorRoute may only name
+# the tenant's own hosts; and a trigger may not make the KEDA operator call an
+# address the tenant chooses.
+if kc get crd interceptorroutes.http.keda.sh >/dev/null 2>&1; then
+  cat >"$WORK/ir-steal.yaml" <<EOF2
+apiVersion: http.keda.sh/v1beta1
+kind: InterceptorRoute
+metadata:
+  name: ${PROBE}-steal
+  namespace: $NS_A
+spec:
+  target: {service: x, port: 80}
+  rules:
+    - hosts: ["${PROBE}.$HIJACK_TENANT.cloud.2143.me"]
+  scalingMetric:
+    concurrency: {targetValue: 1}
+EOF2
+  expect_denied "tenant may not route $HIJACK_TENANT's hostname through the interceptor" \
+    "one label under" apply -f "$WORK/ir-steal.yaml"
+  cat >"$WORK/so-ssrf.yaml" <<EOF2
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: ${PROBE}-ssrf
+  namespace: $NS_A
+spec:
+  scaleTargetRef: {name: x}
+  triggers:
+    - type: metrics-api
+      metadata: {url: "http://10.43.0.1/", valueLocation: x, targetValue: "1"}
+EOF2
+  expect_denied "tenant ScaledObject may not use a metrics-api trigger" \
+    "may use only" apply -f "$WORK/so-ssrf.yaml"
+else
+  skip "KEDA HTTP add-on CRDs not installed; InterceptorRoute and ScaledObject guards not tested"
+fi
 
 # 6. The identity Argo syncs tenant Applications as holds the same role.
 if kc auth can-i create networkpolicies -n "$NS_A" \
