@@ -37,3 +37,5 @@ homeAllowed: false
 hostnames:
   - echo.canary.cloud.2143.me
 wildcardTLS: false
+# No root Application: the workload is examples/canary in this repository.
+gitDeploy: {enabled: false}

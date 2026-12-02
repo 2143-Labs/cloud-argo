@@ -121,7 +121,7 @@ registry:
 # tenant's first repository (directory, recursive), and lets that sync create
 # the tenant's namespaces. See docs/tenancy.md and templates/gitdeploy.yaml.
 gitDeploy:
-  enabled: false
+  enabled: true
   path: deploy
   revision: main
 
