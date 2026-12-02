@@ -327,6 +327,23 @@ path "kv/data/ci/*" {
 POLICY
 say "policy github-ci: written (read kv/registry, kv/ci/*)"
 
+# --- Example secrets -------------------------------------------------------
+# Two placeholder keys that show tenants where things go: kv/demo for app
+# secrets (read by pods through an ExternalSecret) and kv/ci/demo for values
+# GitHub Actions may read (policy github-ci). Created once, never overwritten,
+# like kv/registry; the values are not secret. A tenant that removes one with
+# `bao kv metadata delete` gets it back on the next sync.
+kv_example() {
+  if bao kv metadata get -mount=kv "$1" >/dev/null 2>&1; then
+    say "kv/$1: present"
+  else
+    bao kv put -mount=kv -cas=0 "$1" "EXAMPLE=$2" >/dev/null
+    say "kv/$1: created (example)"
+  fi
+}
+kv_example demo "App secrets go under kv/<app>; pods read them with an ExternalSecret (README, Secrets). Not readable by CI."
+kv_example ci/demo "Values GitHub Actions may read go under kv/ci/<name> (README, CI). Never put app secrets here."
+
 # --- Registry credentials (REGISTRY_HOST set: registry.enabled) -------------
 # Created once, never overwritten: `-cas=0` only writes a key that has no
 # version yet, and the provisioner policy grants `create` without `update` on

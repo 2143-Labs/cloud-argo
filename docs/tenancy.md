@@ -103,7 +103,9 @@ t-alice-argo    Argo only  platform-owned; Application root, alice's Application
   `*.<t>.cloud.2143.me` when `wildcardTLS` is on. Routes in their namespaces attach through the
   `2143.me/tenant=<t>` selector.
 - **Secrets:** a namespaced SecretStore `openbao` and a ServiceAccount `eso` in every namespace
-  they create, reading the OpenBao namespace `t-<t>` (KV v2 `kv/`).
+  they create, reading the OpenBao namespace `t-<t>` (KV v2 `kv/`). Two example keys show where
+  things go: `kv/demo` (app secrets, read by pods) and `kv/ci/demo` (values CI may read). The
+  OpenBao Job creates them once and never overwrites them.
 - **CI login:** GitHub Actions log in to `t-<t>` with GitHub's OIDC token through the JWT mount
   `github-actions/`, and read `kv/registry` and `kv/ci/*` with the policy `github-ci`. The tenant
   writes one role per repository; no GitHub secrets are needed (see
