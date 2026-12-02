@@ -243,8 +243,48 @@ Record the tenant on the operator board.
 |Turn on `wildcardTLS`|Set `wildcardTLS: true`; the home reconciler makes the two deSEC changes within five minutes. The Gateway's issuer annotation switches every listener to DNS-01, because a Gateway carries one issuer annotation.|
 |Another member|Add them to the Pocket ID group `tenant-<t>-admin`. Nothing else; see [Adding or removing a member](#adding-or-removing-a-member).|
 |Another repository|Add its exact URL to `repos`.|
-|Private registry|1. dotfiles-platform: add the tenant to `registryTenants` on the node that should hold it and deploy (a fixed-size ext4 image at `/var/lib/tenant-registry/<t>`). 2. Owner, in OpenBao: write `platform/registry-<t>/zot` (`htpasswd` for `<t>-push`, `<t>-pull` and `cleaner`; `cleanerPassword`), the tenant's `kv/registry` (push and pull users and passwords), and the `eso-registry-<t>` policy and `registry-<t>` role (add `registry-<t>` to `NAMESPACES` in `scripts/bao-bootstrap.sh`). 3. Set `registry: {enabled: true, node: <node>, size: <image size>}` in `tenants/<t>.yaml`. Every tenant namespace then holds the pull Secret `registry-pull`; above `cleanerThreshold` the oldest images are deleted, never the newest of a repository.|
+|Private registry|1. dotfiles-platform: add the tenant to `registryTenants` on the node that should hold it and deploy (a fixed-size ext4 image at `/var/lib/tenant-registry/<t>`). 2. Owner, in OpenBao: write `platform/registry-<t>/zot` (`htpasswd` for `<t>-push`, `<t>-pull` and `cleaner`; `cleanerPassword`), the tenant's `kv/registry` (push and pull users and passwords), and the `eso-registry-<t>` policy and `registry-<t>` role (add `registry-<t>` to `NAMESPACES` in `scripts/bao-bootstrap.sh`). 3. Set `registry: {enabled: true, node: <node>, size: <image size>}` in `tenants/<t>.yaml`. Each tenant namespace that pulls needs the tenant's own ExternalSecret `registry-pull`, see [Pulling from a tenant registry](#pulling-from-a-tenant-registry). Above `cleanerThreshold` the oldest images are deleted, never the newest of a repository.|
 |Node reinstalled with a new podCIDR|Update `edge.sources` in `charts/tenant/values.yaml`, following its comment. Otherwise the edge-to-pod path breaks on that node while intra-tenant traffic keeps working.|
+
+## Pulling from a tenant registry
+
+The tenant creates the pull Secret in each namespace whose pods pull from its registry, by
+committing this ExternalSecret to its repository (or applying it with `kubectl`). It reads the pull
+user from `kv/registry` through the namespace's SecretStore `openbao`. Pods then set
+`imagePullSecrets: [{name: registry-pull}]`. Replace `<t>`; the inner `{{ }}` is ESO's template and
+stays as written.
+
+```yaml
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: registry-pull
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: openbao
+    kind: SecretStore
+  target:
+    name: registry-pull
+    creationPolicy: Owner
+    template:
+      type: kubernetes.io/dockerconfigjson
+      engineVersion: v2
+      data:
+        .dockerconfigjson: '{"auths":{"registry.<t>.cloud.2143.me":{"auth":"{{ printf "%s:%s" .user .password | b64enc }}"}}}'
+  data:
+    - secretKey: user
+      remoteRef:
+        key: registry
+        property: pullUser
+    - secretKey: password
+      remoteRef:
+        key: registry
+        property: pullPassword
+```
+
+The platform does not replicate this one into tenant namespaces: Capsule refuses ESO's writes to a
+replicated object, and Capsule's own templating would blank the inner `{{ }}`.
 
 ## Adding or removing a member
 

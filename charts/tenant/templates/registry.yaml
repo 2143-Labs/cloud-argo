@@ -11,8 +11,10 @@ tenant policy, quota or gVisor injection applies, and the tenant cannot edit it.
   * Credentials: htpasswd and the cleaner's password come from OpenBao
     platform/registry-<tenant>/zot through role registry-<tenant>
     (scripts/bao-bootstrap.sh). The tenant's push and pull users live in its own
-    OpenBao namespace (kv/registry); every tenant namespace gets the pull Secret
-    registry-pull from the baseline (templates/baseline.yaml).
+    OpenBao namespace (kv/registry). The tenant makes the pull Secret with its
+    own ExternalSecret (docs/tenancy.md, "Pulling from a tenant registry"): a
+    Capsule-replicated one cannot work, because Capsule refuses ESO's writes to
+    replicated objects and also runs its own templating over ESO's template.
   * Cleaner: a sidecar (files/registry-cleaner.py) that deletes the oldest
     images through zot's API while the volume is above cleanerThreshold, never
     the newest image of a repository. zot's GC frees the blobs after gcDelay.
