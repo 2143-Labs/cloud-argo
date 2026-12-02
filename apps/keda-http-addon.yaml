@@ -1,0 +1,40 @@
+# KEDA HTTP add-on 0.16.0: the interceptor that holds a request while a
+# Deployment scales up from zero, and the external scaler KEDA asks for the
+# request counts.
+#
+# releaseName is part of the contract: the Services are named after it
+# (keda-add-ons-http-interceptor-proxy:8080, keda-add-ons-http-external-scaler:9090),
+# and charts/tenant (scaleToZero.interceptor), tenant ScaledObjects and
+# platform/policy/tenant-keda-guard.yaml all name them.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: keda-http-addon
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  project: platform
+  sources:
+    - repoURL: https://kedacore.github.io/charts
+      chart: keda-add-ons-http
+      targetRevision: 0.16.0
+      helm:
+        releaseName: keda-add-ons-http
+        valueFiles:
+          - $values/platform/keda/http-addon-values.yaml
+    - repoURL: https://github.com/2143-Labs/cloud-argo.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: keda
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true

@@ -24,3 +24,5 @@ same Applications that serve traffic.
 | deSEC DNS-01 webhook | chart 0.0.1 / image `ghcr.io/2143-labs/cert-manager-webhook-desec:ff6b88c38a8ac7c1b7ed547ef29f44df75d72425` (chart and image pinned to the same commit) | https://github.com/2143-Labs/cert-manager-webhook-desec/commit/ff6b88c38a8ac7c1b7ed547ef29f44df75d72425 |
 | zot (tenant registries, `charts/tenant` `registry`) | `ghcr.io/project-zot/zot-minimal:v2.1.23@sha256:59cb5740832970818903c5ce104425762664c7880835ee566506aad397cd3458` (linux/amd64) | https://github.com/project-zot/zot/releases/tag/v2.1.23 |
 | Python (registry cleaner sidecar) | `gcr.io/distroless/python3-debian13:nonroot@sha256:72de1dda9d4c52c370e2ef2d93c28e3e1a8193c92058b7dfa42bace38a83d114` (index; Python 3.13, user 65532) | https://gcr.io/v2/distroless/python3-debian13/manifests/nonroot (registry API, checked 2026-12-02) |
+| KEDA | chart 2.21.1 / app 2.21.1 | https://kedacore.github.io/charts |
+| KEDA HTTP add-on | chart 0.16.0 / app 0.16.0 | https://kedacore.github.io/charts |

@@ -1,0 +1,104 @@
+# What tenants may ask of the shared KEDA (apps/keda.yaml, apps/keda-http-addon.yaml).
+#
+# Quota already bounds every pod KEDA creates for a tenant. These two policies
+# cover what quota does not:
+#   * The HTTP add-on's interceptor keeps one routing table for the whole
+#     cluster and does not detect duplicates (http-add-on v0.16.0,
+#     pkg/routing/tablememory.go): the longest path or most header matches
+#     wins, then the oldest route, and a route without hosts matches every
+#     host. An InterceptorRoute in one tenant's namespace could therefore take
+#     another tenant's hostname, so every rule must name hosts under the
+#     tenant's own wildcard.
+#   * The KEDA operator opens the connection a trigger names, from namespace
+#     keda and so from outside the tenant's NetworkPolicies. A tenant-chosen
+#     address (metrics-api, prometheus, external, ...) would let a tenant reach
+#     cluster-internal endpoints through the operator. Tenants get the
+#     triggers that call nothing (cpu, memory, cron) and the HTTP add-on's
+#     scaler at its fixed address, and no TriggerAuthentication.
+#
+# Two policies because CEL is compiled against each matched resource's schema
+# (see tenant-no-host.yaml). The tenant label is read from the namespace, which
+# tenants cannot change (tenant-namespace-guard.yaml).
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tenant-interceptorroute-hosts
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["http.keda.sh"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["interceptorroutes"]
+    namespaceSelector:
+      matchExpressions:
+        - key: 2143.me/tenant
+          operator: Exists
+  variables:
+    # One DNS label under <tenant>.cloud.2143.me: what the tenant's wildcard
+    # listener serves. No wildcards and no deeper names.
+    - name: host
+      expression: >-
+        '^[a-z0-9]([a-z0-9-]*[a-z0-9])?[.]' +
+        namespaceObject.metadata.labels['2143.me/tenant'] +
+        '[.]cloud[.]2143[.]me$'
+  validations:
+    - expression: >-
+        object.spec.?rules.orValue([]).size() > 0 &&
+        object.spec.rules.all(r,
+          r.?hosts.orValue([]).size() > 0 &&
+          r.hosts.all(h, h.matches(variables.host))) &&
+        object.spec.?staticRoutes.orValue([]).all(s,
+          s.rules.size() > 0 &&
+          s.rules.all(r,
+            r.?hosts.orValue([]).size() > 0 &&
+            r.hosts.all(h, h.matches(variables.host))))
+      message: >-
+        every InterceptorRoute rule must list hosts, each one label under
+        <tenant>.cloud.2143.me
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tenant-interceptorroute-hosts
+spec:
+  policyName: tenant-interceptorroute-hosts
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tenant-scaledobject-triggers
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["keda.sh"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["scaledobjects"]
+    namespaceSelector:
+      matchExpressions:
+        - key: 2143.me/tenant
+          operator: Exists
+  validations:
+    - expression: >-
+        object.spec.triggers.all(t,
+          !has(t.authenticationRef) &&
+          (t.type in ['cpu', 'memory', 'cron'] ||
+           (t.type == 'external-push' && has(t.metadata) &&
+            'scalerAddress' in t.metadata &&
+            t.metadata['scalerAddress'] == 'keda-add-ons-http-external-scaler.keda:9090')))
+      message: >-
+        tenant ScaledObjects may use only the cpu, memory and cron triggers
+        and the HTTP add-on (external-push to
+        keda-add-ons-http-external-scaler.keda:9090), without authenticationRef
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tenant-scaledobject-triggers
+spec:
+  policyName: tenant-scaledobject-triggers
+  validationActions: [Deny]

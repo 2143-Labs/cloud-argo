@@ -1,0 +1,18 @@
+# Values for the keda-add-ons-http chart (apps/keda-http-addon.yaml).
+#
+# The chart defaults request 250m CPU per pod and run three scalers and three
+# interceptors; CPU is the scarce resource on the cloud nodes.
+operator:
+  resources: {requests: {cpu: 20m, memory: 32Mi}}
+scaler:
+  replicas: 1
+  resources:
+    requests: {cpu: 50m, memory: 32Mi}
+    limits: {cpu: "1", memory: 128Mi}
+# In the request path of every scale-to-zero site: two replicas, never zero.
+interceptor:
+  replicas: {min: 2, max: 4}
+  readinessTimeout: "30s"
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {cpu: "1", memory: 256Mi}

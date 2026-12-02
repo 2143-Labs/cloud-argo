@@ -1,0 +1,63 @@
+{{- include "tenant.validate" . -}}
+{{- /*
+Scale to zero through the shared KEDA HTTP add-on (apps/keda-http-addon.yaml).
+
+A catch-all HTTPRoute on the tenant's wildcard listener sends every
+*.<tenant>.<domain> host to the add-on's interceptor, which finds the tenant's
+InterceptorRoute for the host, wakes the Deployment and forwards the request.
+A tenant site therefore needs only a Deployment, a Service, an InterceptorRoute
+and a ScaledObject, and no route of its own.
+
+  * The route lives in t-<tenant>-argo, not in a workload namespace: the chart
+    does not know which namespaces the tenant will create, and a ReferenceGrant
+    must name the namespace the route comes from. Tenants hold no route rights
+    in t-<tenant>-argo, so they cannot point it elsewhere. The namespace
+    carries 2143.me/tenant, so the wildcard listener admits it.
+  * A tenant HTTPRoute for an exact host outranks this route: Traefik's router
+    priority includes the hostname length, and an exact name is longer than
+    the *.<tenant> pattern. A one-character label ties.
+  * Hosts no InterceptorRoute claims get the interceptor's 404.
+*/}}
+{{- if and .Values.scaleToZero.enabled .Values.wildcardTLS }}
+{{- $i := .Values.scaleToZero.interceptor }}
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: {{ printf "t-%s-interceptor" .Values.tenant | quote }}
+  namespace: {{ $i.namespace | quote }}
+  labels:
+    {{- include "tenant.labels" . | nindent 4 }}
+spec:
+  from:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      namespace: {{ include "tenant.argoNamespace" . | quote }}
+  to:
+    - group: ""
+      kind: Service
+      name: {{ $i.service | quote }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: scale-to-zero
+  namespace: {{ include "tenant.argoNamespace" . | quote }}
+  labels:
+    {{- include "tenant.labels" . | nindent 4 }}
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: {{ include "tenant.gatewayName" . | quote }}
+      namespace: {{ .Values.edge.namespace | quote }}
+      sectionName: wildcard
+  hostnames:
+    - {{ printf "*.%s.%s" .Values.tenant .Values.domain | quote }}
+  rules:
+    - backendRefs:
+        - group: ""
+          kind: Service
+          name: {{ $i.service | quote }}
+          namespace: {{ $i.namespace | quote }}
+          port: {{ $i.port }}
+{{- end }}

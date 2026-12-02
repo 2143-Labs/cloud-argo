@@ -1,0 +1,9 @@
+# Values for the keda chart (apps/keda.yaml).
+#
+# Requests sized from the home cluster, where the same three pods use well
+# under 100m CPU in total; the chart's defaults would reserve 300m of the two
+# small cloud nodes. Limits stay at the chart defaults.
+resources:
+  operator: {requests: {cpu: 50m, memory: 100Mi}}
+  metricServer: {requests: {cpu: 50m, memory: 100Mi}}
+  webhooks: {requests: {cpu: 20m, memory: 64Mi}}
