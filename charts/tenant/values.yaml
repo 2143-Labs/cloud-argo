@@ -103,6 +103,18 @@ hostnames: []
 # listeners.
 wildcardTLS: true
 
+# Optional private container registry (zot), run by the platform in namespace
+# registry-<tenant> at registry.<tenant>.<domain>, behind the tenant's
+# wildcard certificate (needs wildcardTLS). Its data is a fixed-size ext4
+# image on `node` (dotfiles-platform custom.platform.registryTenants);
+# `size` must equal that image. A cleaner deletes the oldest images once the
+# volume passes cleanerThreshold, keeping the newest image of each repository.
+registry:
+  enabled: false
+  node: ""
+  size: 5Gi
+  cleanerThreshold: "0.80"
+
 # Base domain for the wildcard listener.
 domain: cloud.2143.me
 

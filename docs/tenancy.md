@@ -243,6 +243,7 @@ Record the tenant on the operator board.
 |Turn on `wildcardTLS`|Set `wildcardTLS: true`; the home reconciler makes the two deSEC changes within five minutes. The Gateway's issuer annotation switches every listener to DNS-01, because a Gateway carries one issuer annotation.|
 |Another member|Add them to the Pocket ID group `tenant-<t>-admin`. Nothing else; see [Adding or removing a member](#adding-or-removing-a-member).|
 |Another repository|Add its exact URL to `repos`.|
+|Private registry|1. dotfiles-platform: add the tenant to `registryTenants` on the node that should hold it and deploy (a fixed-size ext4 image at `/var/lib/tenant-registry/<t>`). 2. Owner, in OpenBao: write `platform/registry-<t>/zot` (`htpasswd` for `<t>-push`, `<t>-pull` and `cleaner`; `cleanerPassword`), the tenant's `kv/registry` (push and pull users and passwords), and the `eso-registry-<t>` policy and `registry-<t>` role (add `registry-<t>` to `NAMESPACES` in `scripts/bao-bootstrap.sh`). 3. Set `registry: {enabled: true, node: <node>, size: <image size>}` in `tenants/<t>.yaml`. Every tenant namespace then holds the pull Secret `registry-pull`; above `cleanerThreshold` the oldest images are deleted, never the newest of a repository.|
 |Node reinstalled with a new podCIDR|Update `edge.sources` in `charts/tenant/values.yaml`, following its comment. Otherwise the edge-to-pod path breaks on that node while intra-tenant traffic keeps working.|
 
 ## Adding or removing a member

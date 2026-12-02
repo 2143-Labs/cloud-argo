@@ -69,8 +69,9 @@ if [ -z "${BAO_TOKEN:-}" ]; then
 fi
 
 # Consumer namespaces. Each name is both the Kubernetes namespace and (by
-# convention) the OpenBao kubernetes-auth role name.
-NAMESPACES="cert-manager argocd headscale openbao cnpg-system"
+# convention) the OpenBao kubernetes-auth role name. registry-<t> namespaces
+# come from tenant files with registry.enabled; add one per such tenant.
+NAMESPACES="cert-manager argocd headscale openbao cnpg-system registry-hamfie"
 
 say() { printf '%s\n' "$*"; }
 
