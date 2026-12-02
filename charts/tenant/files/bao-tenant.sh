@@ -33,7 +33,12 @@
 #     internal/builtin/credential/kubernetes/path_login.go: StrListContainsGlob)
 #   * OIDC auth with role `tenant`, bound to Pocket ID group tenant-<tenant>,
 #     whose policy `tenant-admin` reads and writes `kv/` and nothing else:
-#     the auth mounts, roles and policies stay owner-only
+#     the auth mounts, roles and policies stay owner-only, with one narrow
+#     exception: GitHub Actions login roles (next item)
+#   * JWT auth `github-actions/` trusting GitHub Actions' OIDC tokens, and
+#     policy `github-ci` (read kv/registry and kv/ci/*). The tenant writes the
+#     roles, one per repository and branch; tenant-admin only accepts roles
+#     that grant github-ci (see the policy below and docs/tenancy.md)
 #
 # It is idempotent: re-running rewrites the same objects. The one exception is
 # the registry credentials, which are created once and never overwritten.
@@ -225,6 +230,21 @@ say "auth oidc/config: written"
 # (lookup-self, renew-self, revoke-self) comes from the namespace's default
 # policy. Re-running this script rewrites the policy in place, which is how a
 # namespace created with the old "*" policy is fixed.
+#
+# The one exception: roles under auth/github-actions/role/, so a tenant can
+# let its own repositories' workflows read kv/registry and kv/ci/*. The
+# parameter lists make every such role harmless:
+#   * role_type must be jwt (no OIDC redirect flow) and bound_audiences this
+#     server, so a token minted for another service never logs in here;
+#   * bound_subject is required and must start with "repo:", so each role
+#     names one repository and ref; bound_claims can only narrow it further;
+#   * token_policies must be exactly github-ci; `policies`, token_period,
+#     token_type and token_bound_cidrs are refused, and the mount caps every
+#     token at 15 minutes;
+#   * the mount's config (issuer, JWKS) and tuning stay owner-only.
+# Values are matched as strings, so tenants write roles with `key=value`
+# arguments; a JSON list is refused. OpenBao also checks required_parameters
+# on reads, so a tenant cannot read a role back: list, rewrite or delete it.
 bao policy write tenant-admin - >/dev/null <<'POLICY'
 path "kv/*" {
   capabilities = ["create", "read", "update", "delete", "list", "patch"]
@@ -232,8 +252,27 @@ path "kv/*" {
 path "sys/mounts" {
   capabilities = ["read"]
 }
+path "auth/github-actions/role/*" {
+  capabilities = ["create", "update", "delete", "list"]
+  required_parameters = ["role_type", "bound_audiences", "bound_subject", "user_claim", "token_policies"]
+  allowed_parameters = {
+    "role_type"               = ["jwt"]
+    "bound_audiences"         = ["https://bao.cloud.2143.me"]
+    "bound_subject"           = ["repo:*"]
+    "user_claim"              = []
+    "bound_claims"            = []
+    "bound_claims_type"       = []
+    "claim_mappings"          = []
+    "token_policies"          = ["github-ci"]
+    "token_ttl"               = []
+    "token_max_ttl"           = []
+    "token_explicit_max_ttl"  = []
+    "token_num_uses"          = []
+    "token_no_default_policy" = []
+  }
+}
 POLICY
-say "policy tenant-admin: written (kv/ only)"
+say "policy tenant-admin: written (kv/, github-actions roles)"
 
 # Redirect URIs: the namespace-prefixed API path (CLI and direct API logins),
 # the root UI path, the UI path with ?namespace= (what the UI sends for a
@@ -259,6 +298,34 @@ bao write auth/oidc/role/tenant - >/dev/null <<ROLE
 }
 ROLE
 say "auth oidc/role/tenant: written (group ${GROUP} -> tenant-admin)"
+
+# --- GitHub Actions (JWT) --------------------------------------------------
+# Workflows log in with the OIDC token GitHub mints for each job
+# (`permissions: id-token: write`, audience https://bao.cloud.2143.me). The
+# tenant writes the roles; this script owns the mount, its issuer and the
+# policy a role may grant. Tokens live 5 minutes by default, 15 at most.
+if bao auth list | awk '{print $1}' | grep -qx 'github-actions/'; then
+  say "auth github-actions/: present"
+else
+  bao auth enable -path=github-actions -default-lease-ttl=5m -max-lease-ttl=15m jwt >/dev/null
+  say "auth github-actions/: enabled"
+fi
+# Re-applied on every run, so a mount tuned by hand returns to these limits.
+bao write sys/auth/github-actions/tune default_lease_ttl=5m max_lease_ttl=15m >/dev/null
+bao write auth/github-actions/config \
+  oidc_discovery_url=https://token.actions.githubusercontent.com \
+  bound_issuer=https://token.actions.githubusercontent.com >/dev/null
+say "auth github-actions/config: written (issuer token.actions.githubusercontent.com, ttl 5m/15m)"
+
+bao policy write github-ci - >/dev/null <<'POLICY'
+path "kv/data/registry" {
+  capabilities = ["read"]
+}
+path "kv/data/ci/*" {
+  capabilities = ["read"]
+}
+POLICY
+say "policy github-ci: written (read kv/registry, kv/ci/*)"
 
 # --- Registry credentials (REGISTRY_HOST set: registry.enabled) -------------
 # Created once, never overwritten: `-cas=0` only writes a key that has no
@@ -296,4 +363,5 @@ if [ -n "${REGISTRY_HOST:-}" ]; then
 fi
 
 say "Tenant ${TENANT} is configured in OpenBao namespace ${BAO_NS}."
+say "GitHub Actions log in at auth/github-actions in ${BAO_NS}, through roles the tenant writes (docs/tenancy.md, CI)."
 say "Members of Pocket ID group ${GROUP} sign in at https://bao.cloud.2143.me/ui/ (namespace ${BAO_NS}, method OIDC, role tenant)."

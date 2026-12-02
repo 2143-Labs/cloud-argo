@@ -104,6 +104,10 @@ t-alice-argo    Argo only  platform-owned; Application root, alice's Application
   `2143.me/tenant=<t>` selector.
 - **Secrets:** a namespaced SecretStore `openbao` and a ServiceAccount `eso` in every namespace
   they create, reading the OpenBao namespace `t-<t>` (KV v2 `kv/`).
+- **CI login:** GitHub Actions log in to `t-<t>` with GitHub's OIDC token through the JWT mount
+  `github-actions/`, and read `kv/registry` and `kv/ci/*` with the policy `github-ci`. The tenant
+  writes one role per repository; no GitHub secrets are needed (see
+  [CI: pushing from GitHub Actions](#ci-pushing-from-github-actions)).
 - **Storage:** `local-path` only, within their quota. A volume lives on one node and is lost with
   it ([cluster.md](cluster.md#storage)).
 
@@ -128,6 +132,11 @@ t-alice-argo    Argo only  platform-owned; Application root, alice's Application
   platform namespaces or another tenant.
 - Reach anything on the tailnet except the API: port 6443, or capsule-proxy on port 30901, which
   answers `kubectl get ns` with the tenant's own namespaces only.
+- Change OpenBao auth methods, their config, policies or mounts, even in `t-<t>`. The one
+  exception is roles under `auth/github-actions/role/`, and `tenant-admin` accepts only roles that
+  are `role_type=jwt`, have this server as audience, name one repository in `bound_subject`, and
+  grant exactly `github-ci` (`charts/tenant/files/bao-tenant.sh`; proven by
+  `scripts/test-bao-ci-acl.sh`).
 
 ## Onboarding a friend
 
@@ -231,6 +240,8 @@ Your slice on the 2143 cloud is ready. You only need git and a browser:
    Application root.
 3. Secrets: https://bao.cloud.2143.me/ui/, namespace t-<t>, method OIDC, role
    tenant, under kv/. Reference them with an ExternalSecret (README, "Secrets").
+   CI logs in to OpenBao with GitHub's OIDC token, no repository secrets
+   (README, "CI").
 4. Hostnames: *.<t>.cloud.2143.me.
 
 kubectl is optional, for debugging only (README, last section).
@@ -291,6 +302,90 @@ spec:
 
 The platform does not replicate this one into tenant namespaces: Capsule refuses ESO's writes to a
 replicated object, and Capsule's own templating would blank the inner `{{ }}`.
+
+## CI: pushing from GitHub Actions
+
+Workflows log in to the tenant's OpenBao namespace with the OIDC token GitHub mints for each job,
+then read the push credentials from `kv/registry`. No GitHub secret holds a password. Every tenant
+has the JWT mount `github-actions/` (issuer `https://token.actions.githubusercontent.com`, tokens
+5 minutes by default and 15 at most) and the policy `github-ci`, which reads `kv/registry` and
+`kv/ci/*` only. Keep application secrets, such as a bot token, outside `kv/ci/`: CI never needs
+them.
+
+**1. Find the repository's subject.** GitHub puts it in the token's `sub` claim: the repository's
+prefix, then `:ref:refs/heads/main` for a push to `main`. The prefix names the repository by id
+on newer repositories, so a renamed or recreated repository does not inherit the role:
+
+```sh
+gh api repos/<owner>/<repo>/actions/oidc/customization/sub --jq .sub_claim_prefix
+```
+
+A job that sets `environment:` gets `<prefix>:environment:<name>` instead of the ref.
+
+**2. Write the role** (a tenant member, once per repository):
+
+```sh
+export BAO_ADDR=https://bao.cloud.2143.me
+bao login -method=oidc -path=oidc -namespace=t-<t> role=tenant
+bao write -namespace=t-<t> auth/github-actions/role/<name> \
+  role_type=jwt user_claim=repository bound_audiences=https://bao.cloud.2143.me \
+  bound_subject='<subject from step 1>' token_policies=github-ci token_ttl=5m
+bao list -namespace=t-<t> auth/github-actions/role
+```
+
+Write every value as `key=value`, not as a JSON list: the policy compares strings. `tenant-admin`
+refuses any other policy, `policies=`, `token_period` and any role without `bound_subject`, and it
+cannot read a role back; list, rewrite or delete it instead. `bound_claims` may narrow a role
+further, through a JSON body (`bao write … -`).
+
+**3. Log in from the workflow.** The job needs `permissions: {contents: read, id-token: write}`;
+the runner already has `curl`, `jq` and `docker`:
+
+```yaml
+      - name: Log in to the registry through OpenBao
+        env:
+          BAO: https://bao.cloud.2143.me/v1/t-<t>
+          ROLE: <name>
+          AUD: https://bao.cloud.2143.me
+        run: |
+          set -euo pipefail
+          jwt=$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$AUD" | jq -r .value)
+          echo "::add-mask::$jwt"
+          tok=$(jq -n --arg role "$ROLE" --arg jwt "$jwt" '{role: $role, jwt: $jwt}' |
+            curl -sSf -X POST --data @- "$BAO/auth/github-actions/login" | jq -r .auth.client_token)
+          echo "::add-mask::$tok"
+          reg=$(curl -sSf -H "X-Vault-Token: $tok" "$BAO/kv/data/registry")
+          pass=$(jq -r .data.data.pushPassword <<<"$reg")
+          echo "::add-mask::$pass"
+          docker login "$(jq -r .data.data.registry <<<"$reg")" \
+            -u "$(jq -r .data.data.pushUser <<<"$reg")" --password-stdin <<<"$pass"
+          curl -sSf -X POST -H "X-Vault-Token: $tok" "$BAO/auth/token/revoke-self" >/dev/null
+```
+
+A run from any other ref than the one in `bound_subject` (a branch, a pull request) is refused at
+the login step.
+
+**4. Build a distroless image.** Build in a full image, run in a `gcr.io/distroless` one of the same
+Debian release, which has no shell or package manager and runs as UID 65532. Pin both by digest.
+Pods then set `runAsUser: 65532`. For Node:
+
+```dockerfile
+FROM docker.io/library/node:24-trixie-slim@sha256:<digest> AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev
+COPY src ./src
+
+FROM gcr.io/distroless/nodejs24-debian13:nonroot@sha256:<digest>
+WORKDIR /app
+COPY --from=build /app /app
+CMD ["src/index.js"]
+```
+
+The image's entrypoint is `node`, so `CMD` names only the script. Go uses
+`gcr.io/distroless/static-debian13:nonroot`, Python `gcr.io/distroless/python3-debian13:nonroot`
+(entrypoint `python3.13`).
 
 ## Adding or removing a member
 
