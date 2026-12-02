@@ -52,4 +52,4 @@ roleRef:
 subjects:
   - apiGroup: rbac.authorization.k8s.io
     kind: Group
-    name: {{ printf "oidc:%s" .Values.oidcGroup | quote }}
+    name: {{ printf "oidc:%s" (include "tenant.group" .) | quote }}

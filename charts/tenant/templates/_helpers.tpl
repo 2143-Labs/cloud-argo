@@ -13,8 +13,14 @@ bad values file fails the render instead of creating a half-built tenant.
 {{- if gt (len .Values.tenant) 30 -}}
 {{- fail "tenant: keep .Values.tenant to 30 characters or fewer; namespace names are t-<tenant>-<name>" -}}
 {{- end -}}
-{{- if not .Values.oidcGroup -}}
-{{- fail "tenant: .Values.oidcGroup is required (the Pocket ID group, without the oidc: prefix)" -}}
+{{- if not (hasKey .Values.sizes .Values.size) -}}
+{{- fail (printf "tenant: size %q must be one of %s" .Values.size (keys .Values.sizes | sortAlpha | join ", ")) -}}
+{{- end -}}
+{{- if eq (include "tenant.group" .) "tenant-members" -}}
+{{- fail "tenant: oidcGroup must not be tenant-members; that group is every tenant's members, maintained by the home cloud-tenants reconciler" -}}
+{{- end -}}
+{{- if and .Values.github (not (regexMatch "^[A-Za-z0-9-]{1,39}$" .Values.github)) -}}
+{{- fail (printf "tenant: github %q must be a GitHub username (letters, digits, hyphens, at most 39)" .Values.github) -}}
 {{- end -}}
 {{- if .Values.homeAllowed -}}
 {{- /*
@@ -33,9 +39,30 @@ true, so refuse it rather than silently ignoring it.
 {{- if and .Values.bandwidth (not (regexMatch "^[1-9][0-9]*[KMG]$" .Values.bandwidth)) -}}
 {{- fail (printf "tenant: bandwidth %q must look like 250M (a positive integer with K, M or G)" .Values.bandwidth) -}}
 {{- end -}}
-{{- if not .Values.repos -}}
-{{- fail "tenant: repos must list at least one git repository the tenant may deploy from" -}}
 {{- end -}}
+
+{{- /* Pocket ID group that owns the tenant (no oidc: prefix). */ -}}
+{{- define "tenant.group" -}}
+{{- default (printf "tenant-%s-admin" .Values.tenant) .Values.oidcGroup -}}
+{{- end -}}
+
+{{- /* Repositories the tenant may deploy from, as a YAML list (fromYamlArray). */ -}}
+{{- define "tenant.repos" -}}
+{{- if .Values.repos -}}
+{{- toYaml .Values.repos -}}
+{{- else -}}
+{{- toYaml (list (printf "https://github.com/2143-Labs/tenant-%s.git" .Values.tenant)) -}}
+{{- end -}}
+{{- end -}}
+
+{{- /* The size's quota with per-key overrides, as YAML (fromYaml). */ -}}
+{{- define "tenant.quota" -}}
+{{- toYaml (mergeOverwrite (deepCopy (index .Values.sizes .Values.size).quota) (.Values.quota | default dict)) -}}
+{{- end -}}
+
+{{- /* The size's LimitRange with per-key overrides, as YAML (fromYaml). */ -}}
+{{- define "tenant.limitRange" -}}
+{{- toYaml (mergeOverwrite (deepCopy (index .Values.sizes .Values.size).limitRange) (.Values.limitRange | default dict)) -}}
 {{- end -}}
 
 {{- define "tenant.argoNamespace" -}}

@@ -38,11 +38,13 @@ manager:
     # t-<t>-argo holds the tenant's Applications and the deployer
     # ServiceAccount; the tenant chart owns it and tenants may not delete it.
     protectedNamespaceRegex: "^t-[a-z0-9]+-argo$"
-    # Every tenant owner group. Onboarding a tenant adds one line here.
+    # Every tenant member is in the Pocket ID group tenant-members, which the
+    # home cloud-tenants reconciler keeps equal to the union of the tenant
+    # groups, so onboarding changes nothing here. The name starts with
+    # tenant- on purpose: the oidc:tenant- conditions in the namespace webhook
+    # and tenant-namespace-guard also cover a member who is in no tenant group.
     users:
-      - {kind: Group, name: "oidc:tenant-canary"}
-      - {kind: Group, name: "oidc:tenant-timestone-admin"}
-      - {kind: Group, name: "oidc:tenant-ewan-admin"}
+      - {kind: Group, name: "oidc:tenant-members"}
 
 webhooks:
   hooks:

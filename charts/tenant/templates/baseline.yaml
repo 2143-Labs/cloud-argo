@@ -1,4 +1,5 @@
 {{- include "tenant.validate" . -}}
+{{- $lr := include "tenant.limitRange" . | fromYaml -}}
 {{- /*
 The protected baseline of every tenant namespace, replicated by Capsule into
 each namespace the tenant creates (and removed with it). Capsule refuses tenant
@@ -77,14 +78,14 @@ spec:
             limits:
               - type: Container
                 default:
-                  cpu: {{ .Values.limitRange.default.cpu | quote }}
-                  memory: {{ .Values.limitRange.default.memory | quote }}
+                  cpu: {{ $lr.default.cpu | quote }}
+                  memory: {{ $lr.default.memory | quote }}
                 defaultRequest:
-                  cpu: {{ .Values.limitRange.defaultRequest.cpu | quote }}
-                  memory: {{ .Values.limitRange.defaultRequest.memory | quote }}
+                  cpu: {{ $lr.defaultRequest.cpu | quote }}
+                  memory: {{ $lr.defaultRequest.memory | quote }}
                 max:
-                  cpu: {{ .Values.limitRange.max.cpu | quote }}
-                  memory: {{ .Values.limitRange.max.memory | quote }}
+                  cpu: {{ $lr.max.cpu | quote }}
+                  memory: {{ $lr.max.memory | quote }}
         - apiVersion: networking.k8s.io/v1
           kind: NetworkPolicy
           metadata:

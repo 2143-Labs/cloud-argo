@@ -123,180 +123,91 @@ t-alice-argo    Argo only  platform-owned; Applications and the deployer Service
 
 ## Onboarding a friend
 
-Before you start, decide:
+Decide three things: the **name** (`<t>`, lowercase letters and digits, at most 30 characters),
+the **size**, and **who** is in it.
 
-- **Name:** `<t>`, lowercase letters and digits only, at most 30 characters.
-- **Namespaces:** `maxNamespaces`, the hard cap on tenant-created workload namespaces. Default 5,
-  at most 10.
-- **Quota:** check capacity first ([cluster.md](cluster.md#capacity)). Keep `limitRange.max.cpu`
-  at 4 or below, the size of `plat-bos`.
-- **Hostnames:** concrete names, `wildcardTLS`, or none.
-- **Bandwidth:** a per-pod cap, or none.
-- **Friend details:** their GitHub username and the email for their Pocket ID account.
+|Size|Requests (CPU / memory)|Limits|Pods|Storage|Per container max|
+|---|---|---|---|---|---|
+|`small` (default)|1 / 2Gi|3 / 3Gi|15|10Gi in 4 PVCs|2 CPU / 2Gi|
+|`medium`|2 / 4Gi|4 / 8Gi|30|20Gi in 4 PVCs|2 CPU / 2Gi|
+|`large`|6 / 8Gi|8 / 12Gi|40|20Gi in 6 PVCs|4 CPU / 8Gi|
 
-The steps alternate between the owner (identity, credentials, the OpenBao script) and anyone with
-merge rights (the repo change). Each step says who.
+Sizes are quota, not reservations: check capacity first ([cluster.md](cluster.md#capacity)). The
+full table is `sizes` in `charts/tenant/values.yaml`; `quota` and `limitRange` in a tenant file
+override single keys on top of the size.
 
-### 1. Identity: Pocket ID at `au.2143.me` (owner)
-
-1. Create the friend's Pocket ID user if they have none, and the group `tenant-<t>-admin`. Add them
-   to the group.
-2. On the client `cloud-openbao`, add the redirect URI
-   `https://bao.cloud.2143.me/v1/t-<t>/auth/oidc/oidc/callback`.
-3. The other clients (`cloud-kube`, `cloud-headscale`, `cloud-argocd`) are shared by every tenant.
-   Change nothing on them.
-
-Everything a person needs follows from that group membership; see
-[Adding or removing a member](#adding-or-removing-a-member).
-
-### 2. Git repository (owner)
-
-1. Create `2143-Labs/tenant-<t>`. Make it public: Argo reads it without credentials, and secrets
-   never go in it.
-2. Copy the README from an existing tenant repository, such as `tenant-ewan`, and replace the
-   name. It explains namespaces, hostnames, ExternalSecrets, an Application, an HTTPRoute and the
-   local-path warning.
-3. Add the friend as a collaborator with `push` on that repository only:
-
-   ```bash
-   gh api -X PUT repos/2143-Labs/tenant-<t>/collaborators/<github-user> -f permission=push
-   ```
-
-### 3. DNS, wildcard tenants only (owner or operator)
-
-Skip this step when the tenant uses only concrete `hostnames`. The platform record
-`*.cloud.2143.me` already covers any name below it, at any depth. Check with
-`dig +short @ns1.desec.io <hostname>`.
-
-For `wildcardTLS: true`, make two deSEC changes first:
+### 1. Create the tenant (anyone with merge rights)
 
 ```bash
-# Let cert-manager's token write this tenant's challenge record.
-desec add-token-policy --domain 2143.me -t TXT -s _acme-challenge.<t>.cloud --write <cert-manager token id>
-# Give the tenant subtree its own wildcard.
-desec add-record 2143.me -t A -s '*.<t>.cloud' --ttl 900 -r 2.25.220.79 -r 31.132.60.154
+scripts/new-tenant.sh <t> --size small --github <their-github-user>
 ```
 
-The token's default policy is no-write, so without the first change issuance fails with a 403 from
-deSEC.
+It writes `tenants/<t>.yaml` on a fresh checkout of `origin/main`, opens a pull request and merges
+it. Options: `--group` for a Pocket ID group other than `tenant-<t>-admin`, `--no-wildcard` for no
+`*.<t>.cloud.2143.me`, `--no-merge` to leave the pull request open. Every other key in the
+contract (`tenants/README.md`) can be added to the file afterwards.
 
-The second change is needed because, while the challenge TXT record exists, `<t>.cloud.2143.me`
-becomes an existing, empty name. Every `x.<t>.cloud.2143.me` then stops matching
-`*.cloud.2143.me` and returns NXDOMAIN until cert-manager cleans up, and that happens again at
-every renewal.
+Then everything converges without anyone typing more:
 
-### 4. The tenant change (pull request)
+- **Cloud cluster (Argo CD, wave 5):** the Capsule Tenant, the baseline, the tenant-wide quota, the
+  AppProject, the Gateway, and the PostSync Job `openbao/bao-tenant-<t>`, which runs
+  `charts/tenant/files/bao-tenant.sh` and creates the OpenBao namespace `t-<t>` (below). A failed
+  Job fails the sync, and the ApplicationSet retries it with backoff.
+- **Home cluster (`cloud-tenants` reconciler in `2143-Labs/argo`, every five minutes):** the
+  Pocket ID group `tenant-<t>-admin` (a "ready for members" ntfy follows), the shared group
+  `tenant-members`, the two deSEC changes for `*.<t>.cloud.2143.me` (the wildcard A record and a
+  TXT policy for `_acme-challenge.<t>.cloud` on every `cloud-cert-manager` token), and the public
+  repository `2143-Labs/tenant-<t>` from `2143-Labs/tenant-template` with its README filled in and
+  the `--github` user invited with push. It never deletes anything.
 
-One pull request with four files, all per tenant; nothing in git is per person:
+`tenant-members` is the union of every tenant group's members. Capsule (`manager.options.users`)
+and headscale (`oidc.allowed_groups`) name only that group, so neither changes per tenant.
 
-1. **`tenants/<t>.yaml`:** copy `tenants/timestone.yaml` or `tenants/ewan.yaml`. Set:
-   - `tenant`, `oidcGroup: tenant-<t>-admin`;
-   - `repos: [https://github.com/2143-Labs/tenant-<t>.git]`;
-   - `maxNamespaces`, `quota`, `limitRange`, `hostnames`/`wildcardTLS` and `bandwidth`.
-
-   The contract is in `tenants/README.md`.
-2. **`platform/capsule/values.yaml`:** add one line to `manager.options.users`, in the same shape
-   as the existing entries:
-
-   ```yaml
-   - {kind: Group, name: "oidc:tenant-<t>-admin"}
-   ```
-
-   Capsule only treats the owner groups listed there as tenants; without this line the Tenant is
-   created but its group cannot create namespaces.
-3. **`platform/headscale/configmap.yaml`:** add `tenant-<t>-admin` to `oidc.allowed_groups`. That
-   is the only headscale change: the ACL already lets every member's device reach the API on 6443
-   and 30901, and nothing else.
-4. **`platform/headscale/deployment.yaml`:** increment the annotation `2143.me/config-revision`.
-   headscale does not watch its ConfigMap; the annotation change restarts the pod.
-
-After the merge, the ApplicationSet creates `tenant-<t>` in wave 5: the Capsule Tenant, the
-baseline, the tenant-wide quota and the AppProject. It is Ready once
-`kubectl --context platform-admin get tenant t-<t>` returns, and every namespace the tenant
-creates afterwards fills with the baseline within about a minute. Until step 5 the replicated
-SecretStores cannot authenticate to an OpenBao namespace that does not exist yet, so they report
-not ready. That is expected.
-
-### 5. OpenBao namespace (owner)
-
-1. Get an admin token: sign in at `https://bao.cloud.2143.me/ui/` and use the person icon →
-   **Copy token**.
-2. From a machine with the `platform-admin` context:
-
-   ```bash
-   kubectl --context platform-admin -n openbao cp charts/tenant/files/bao-tenant.sh openbao-0:/tmp/bao-tenant.sh
-   kubectl --context platform-admin -n openbao exec -it openbao-0 -- \
-     env BAO_ADDR=https://127.0.0.1:8200 BAO_CACERT=/openbao/tls/ca.crt \
-     sh /tmp/bao-tenant.sh <t> tenant-<t>-admin
-   kubectl --context platform-admin -n openbao exec openbao-0 -- rm -f /tmp/bao-tenant.sh
-   ```
-
-   It prompts for:
-   - the token;
-   - the `cloud-openbao` client ID, `7ed0ae9d-184b-4f8d-9297-95bfd63bd744`;
-   - the `cloud-openbao` client secret.
-
-The script creates the OpenBao namespace `t-<t>` with:
+The OpenBao namespace `t-<t>` holds:
 
 - the KV v2 mount `kv/`;
 - `kubernetes` auth with the role `eso` (read-only on `kv/*`, bound to ServiceAccount `eso` in
   `t-<t>-*`);
-- OIDC with the role `tenant` for the group, whose policy `tenant-admin` reads and writes `kv/`
-  and nothing else. Auth methods, roles, policies and mounts stay owner-only.
+- OIDC with the role `tenant` for the tenant's group, whose policy `tenant-admin` reads and writes
+  `kv/` and nothing else. Auth methods, roles, policies and mounts stay owner-only.
 
-It is idempotent, and it ends with
-`auth oidc/role/tenant: written (group tenant-<t>-admin -> tenant-admin)`. The second argument must
-equal `oidcGroup` in the tenant file.
-
-The SecretStores trust OpenBao through the `openbao-ca` ConfigMap that Capsule replicates into
-every tenant namespace, from `openbao.caBundle` in `charts/tenant/values.yaml`. That certificate is
-public and is committed on purpose. If the CA is ever replaced, update that one value from
+The Job logs in as ServiceAccount `openbao/tenant-provisioner`, whose OpenBao policy can create
+namespaces and write exactly these objects inside them, and nothing else
+(`scripts/bao-bootstrap.sh`). The SecretStores trust OpenBao through the `openbao-ca` ConfigMap
+that Capsule replicates into every tenant namespace, from `openbao.caBundle` in
+`charts/tenant/values.yaml`. That certificate is public and is committed on purpose. If the CA is
+ever replaced, update that one value from
 `kubectl -n openbao get secret openbao-ca -o jsonpath='{.data.ca\.crt}' | base64 -d`.
 
-Check the Application and the Tenant, then the SecretStore in a namespace the tenant has created
-(`t-<t>-<ns>`):
+### 2. Add people (owner)
+
+In Pocket ID at `au.2143.me`, create their user if they have none and add them to
+`tenant-<t>-admin`. See [Adding or removing a member](#adding-or-removing-a-member).
+
+### 3. Prove the slice (operator)
+
+About ten minutes after the merge:
 
 ```bash
 kubectl --context platform-admin -n argocd get application tenant-<t>    # Synced Healthy
 kubectl --context platform-admin get tenant t-<t>                        # Ready
-kubectl --context platform-admin -n t-<t>-<ns> get secretstore openbao   # Valid, Ready True
-```
-
-### 6. Prove the slice (operator)
-
-```bash
-scripts/verify-tenant.sh <t> --group tenant-<t>-admin            # add --edge once a route exists
+kubectl --context platform-admin -n openbao logs job/bao-tenant-<t>      # ends "Members of Pocket ID group ..."
+scripts/verify-tenant.sh <t>                                             # add --edge once a route exists
 ```
 
 Every check must pass. The script creates and deletes its own throwaway namespaces as the tenant,
 then proves the slice from inside them, so it exercises the same admission path a friend's
 `kubectl create ns` and `kubectl apply` take. For a wildcard tenant, also check that
-`kubectl -n traefik get certificate t-<t>-wildcard-tls` is Ready.
+`kubectl -n traefik get certificate t-<t>-wildcard-tls` is Ready. If it is not 20 minutes after the
+reconciler logged the deSEC policy, delete the failed request so it reissues:
+`kubectl -n traefik delete certificaterequest -l cert-manager.io/certificate-name=t-<t>-wildcard-tls`.
 
-### 7. Prove a member's access (friend)
+### 4. Hand-off message (owner)
 
-The first member follows [Adding or removing a member](#adding-or-removing-a-member), then
-proves it:
-
-- `kubectl auth whoami` shows `oidc:<their username>` with group `oidc:tenant-<t>-admin`;
-- `kubectl get ns` lists their namespaces and no one else's;
-- `kubectl create ns t-<t>-smoke` works and `kubectl delete ns t-<t>-smoke` removes it;
-- `kubectl get pods` works in a namespace they created.
-
-### 8. Hand-off message (owner)
-
-Tell the friend:
-
-- the member steps below (tailnet, kubeconfig);
-- their repository, and how to create namespaces: `kubectl create ns t-<t>-<name>`, up to
-  `maxNamespaces` of them;
-- their hostnames;
-- their quota, the bandwidth cap if any, and that storage is local-path;
-- that they deploy by committing to their repository and creating an Application in `t-<t>-argo`
-  with `project: <t>`. The README in their repository has a working example.
-- how to use OpenBao: sign in at `https://bao.cloud.2143.me/ui/` with namespace `t-<t>`, method
-  OIDC, role `tenant`. Secrets go in `kv/`, and workloads read them with an ExternalSecret against
-  the SecretStore `openbao`.
+Point the friend at the README in their repository: it covers the tailnet, the kubeconfig,
+namespaces, hostnames, quota, local-path storage, deploying with an Application in `t-<t>-argo`
+(`project: <t>`), and OpenBao (`https://bao.cloud.2143.me/ui/`, namespace `t-<t>`, method OIDC,
+role `tenant`).
 
 Record the tenant on the operator board.
 
@@ -304,11 +215,11 @@ Record the tenant on the operator board.
 
 |Change|How|
 |---|---|
-|Quota or LimitRange|Edit `tenants/<t>.yaml` and merge. The quota is the tenant's total across all its namespaces. Check capacity first.|
+|Quota or LimitRange|Change `size`, or override single keys in `quota`/`limitRange`, in `tenants/<t>.yaml` and merge. The quota is the tenant's total across all its namespaces. Check capacity first.|
 |More namespaces|The tenant creates them: `kubectl create ns t-<t>-<name>`, up to `maxNamespaces`. No platform change is needed unless the cap blocks them; raise `maxNamespaces` (1 to 10). A new namespace shares the tenant-wide quota.|
 |Bandwidth|Set or clear `bandwidth`. It is stamped on namespaces created afterwards; existing namespaces keep the old value, and recreating one deletes its volumes.|
 |New concrete hostname|Add it to `hostnames`. DNS is covered by the platform wildcard. A new listener and an HTTP-01 Certificate appear; on a wildcard tenant the Gateway uses DNS-01 for every listener.|
-|Turn on `wildcardTLS`|Make the two deSEC changes in step 3, then set `wildcardTLS: true`. The Gateway's issuer annotation switches every listener to DNS-01, because a Gateway carries one issuer annotation.|
+|Turn on `wildcardTLS`|Set `wildcardTLS: true`; the home reconciler makes the two deSEC changes within five minutes. The Gateway's issuer annotation switches every listener to DNS-01, because a Gateway carries one issuer annotation.|
 |Another member|Add them to the Pocket ID group `tenant-<t>-admin`. Nothing else; see [Adding or removing a member](#adding-or-removing-a-member).|
 |Another repository|Add its exact URL to `repos`.|
 |Node reinstalled with a new podCIDR|Update `edge.sources` in `charts/tenant/values.yaml`, following its comment. Otherwise the edge-to-pod path breaks on that node while intra-tenant traffic keeps working.|
@@ -320,8 +231,10 @@ API server, Capsule, Argo CD, OpenBao and headscale all read the `groups` claim,
 ACL admits every personal device to the API ports. Nothing in git changes per person.
 
 **Add (owner):** in Pocket ID at `au.2143.me`, create their user if they have none and add them to
-`tenant-<t>-admin`. If they should push to the tenant repository, add them as a collaborator
-there too (GitHub is not driven by Pocket ID):
+`tenant-<t>-admin`. The home reconciler adds them to `tenant-members` within five minutes; until
+then the tailnet and `kubectl create ns` refuse them. If they should push to the tenant
+repository, add them as a collaborator there too (GitHub is not driven by Pocket ID; only the
+tenant file's `github:` user is invited automatically):
 
 ```bash
 gh api -X PUT repos/2143-Labs/tenant-<t>/collaborators/<github-user> -f permission=push
@@ -363,8 +276,9 @@ gh api -X PUT repos/2143-Labs/tenant-<t>/collaborators/<github-user> -f permissi
 Then `kubectl get ns` only answers by name (`kubectl get ns t-<t>-<ns>`): listing namespaces is
 cluster-scoped, so the API refuses it.
 
-**Remove (owner):** take them out of `tenant-<t>-admin` in Pocket ID; new logins to the API, Argo,
-OpenBao and the tailnet stop at once, and a kubectl token already issued stays valid until it
+**Remove (owner):** take them out of `tenant-<t>-admin` in Pocket ID; new logins to the API, Argo
+and OpenBao stop at once, and the reconciler drops them from `tenant-members` (the tailnet) within
+five minutes, and a kubectl token already issued stays valid until it
 expires. Then delete their devices and headscale user (offboarding step 1 shows the commands),
 and remove any GitHub collaborator access.
 
@@ -404,20 +318,18 @@ everything in them. That is the point of no return for data, so step 2 comes fir
    ```
 
    Their finalizers prune what each Application deployed.
-4. **Remove the tenant from git (pull request).** In one pull request:
-   - delete `tenants/<t>.yaml`;
-   - remove `oidc:tenant-<t>-admin` from `manager.options.users` in
-     `platform/capsule/values.yaml`;
-   - remove `tenant-<t>-admin` from headscale's `allowed_groups`;
-   - bump `2143.me/config-revision`.
+4. **Remove the tenant from git (pull request):** delete `tenants/<t>.yaml`. Nothing else in git
+   is per tenant.
 
-   Merge it, then delete the generated Application. That prunes the Capsule Tenant, the
+   Merge it, then delete the generated Application and its last OpenBao Job (a hook, so not
+   pruned with the Application). That prunes the Capsule Tenant, the
    `t-<t>-baseline` resource, the namespace admission policy, `t-<t>-argo`, the AppProject and the
    Gateway, and the Tenant's deletion garbage-collects every namespace it created with its
    PersistentVolumeClaims and local-path volumes. The Gateway's Certificates go with it.
 
    ```bash
    kubectl --context platform-admin -n argocd delete application tenant-<t>
+   kubectl --context platform-admin -n openbao delete job bao-tenant-<t> --ignore-not-found
    kubectl --context platform-admin get tenant t-<t>                            # NotFound
    kubectl --context platform-admin get ns -l 2143.me/tenant=<t>                # nothing
    kubectl --context platform-admin -n traefik get gateway,certificate | grep "t-<t>"   # nothing
@@ -425,14 +337,14 @@ everything in them. That is the point of no return for data, so step 2 comes fir
 
    Delete the Application only after the file is gone, or the ApplicationSet recreates it, and only
    after step 2, because it deletes the tenant's data.
-5. **OpenBao (owner).** Run inside `openbao-0` with an admin token, as in onboarding step 5:
+5. **OpenBao (owner).** Run inside the active OpenBao pod (label `openbao-active=true`) with an
+   admin token from the UI (person icon, **Copy token**):
    - `bao namespace delete t-<t>`. The delete cascades to the namespace's mounts, policies and
      tokens, and runs in the background.
    - Repeat `bao namespace list` until `t-<t>/` is gone.
 6. **Pocket ID (owner).**
-   - Remove the redirect URI `https://bao.cloud.2143.me/v1/t-<t>/auth/oidc/oidc/callback` from
-     `cloud-openbao`.
-   - Delete the group `tenant-<t>-admin`.
+   - Delete the group `tenant-<t>-admin` (the reconciler never deletes, and no longer recreates
+     it once the file is gone).
    - Delete the friend's Pocket ID user only if they use nothing else.
 7. **DNS, wildcard tenants (owner or operator).**
 
@@ -442,7 +354,7 @@ everything in them. That is the point of no return for data, so step 2 comes fir
    desec delete-token-policy <cert-manager token id> <policy id>
    ```
 
-8. **Repository (owner):** run `gh repo archive 2143-Labs/tenant-<t>`, or delete it once the friend
+8. **Repository (owner):** the reconciler leaves it in place. Run `gh repo archive 2143-Labs/tenant-<t>`, or delete it once the friend
    has a copy.
 9. **Record it** on the operator board.
 
@@ -458,7 +370,9 @@ everything in them. That is the point of no return for data, so step 2 comes fir
 |ApplicationSet|`apps/tenants.yaml`|
 |Cluster policies and RuntimeClass|`platform/policy/`, applied by `apps/policy.yaml` (wave -6)|
 |Tailnet admission and ACL|`platform/headscale/configmap.yaml`|
-|OpenBao tenant script|`charts/tenant/files/bao-tenant.sh`|
+|OpenBao tenant script and its Job|`charts/tenant/files/bao-tenant.sh`, `charts/tenant/templates/openbao-job.yaml`|
+|Onboarding script|`scripts/new-tenant.sh`|
+|Home reconciler (Pocket ID, deSEC, GitHub)|`workloads/cloud-tenants/` in `2143-Labs/argo`|
 |Isolation checks|`scripts/verify-tenant.sh`|
 |Canary workload|`examples/canary/`|
 

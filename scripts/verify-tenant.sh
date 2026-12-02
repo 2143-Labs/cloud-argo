@@ -24,7 +24,7 @@ Usage: verify-tenant.sh <tenant> [options]
 
 Options:
   --context <name>     kubectl context (default: $KUBE_CONTEXT or platform-admin)
-  --group <name>       Pocket ID group (default: tenant-<tenant>)
+  --group <name>       Pocket ID group (default: tenant-<tenant>-admin)
   --edge               also fetch the tenant's public hostname from both edges
   --short-host <name>  hostname for --edge (default: first concrete listener)
   --other-tenant <t>   also prove this tenant cannot reach tenant <t>
@@ -62,7 +62,7 @@ if [ -z "$TENANT" ]; then
   exit 2
 fi
 if [ -z "$GROUP" ]; then
-  GROUP="tenant-$TENANT"
+  GROUP="tenant-$TENANT-admin"
 fi
 
 # The kube-apiserver prefixes OIDC groups with oidc:; accept either spelling.
@@ -96,10 +96,13 @@ skip() { SKIP=$((SKIP + 1)); printf 'SKIP  %s\n' "$*"; }
 kc() { kubectl --context "$CONTEXT" "$@"; }
 
 # Run kubectl as the tenant. --as-group replaces the caller's groups, so the
-# request is evaluated the way the friend's token would be.
+# request is evaluated the way the friend's token would be: a member is in the
+# tenant's group and in tenant-members (kept by the home cloud-tenants
+# reconciler), which is the group Capsule recognises as a tenant user.
 as_tenant() {
   kubectl --context "$CONTEXT" \
-    --as "verify-$TENANT@tenant.invalid" --as-group "$GROUP_SUBJECT" "$@"
+    --as "verify-$TENANT@tenant.invalid" --as-group "$GROUP_SUBJECT" \
+    --as-group oidc:tenant-members "$@"
 }
 
 cleanup() {
@@ -165,6 +168,14 @@ wait_for_baseline() {
 }
 
 wait_for_baseline || true
+
+# The tenant chart's bao-tenant-<tenant> Job creates the OpenBao namespace
+# t-<tenant>; until it exists the SecretStore stays InvalidProviderConfig.
+if kc -n "$NS_A" wait secretstore/openbao --for=condition=Ready --timeout=120s >/dev/null 2>&1; then
+  ok "SecretStore openbao is Ready (OpenBao namespace exists)"
+else
+  bad "SecretStore openbao in $NS_A is not Ready: $(kc -n "$NS_A" get secretstore openbao -o jsonpath='{.status.conditions[0].message}' 2>&1)"
+fi
 
 for obj in serviceaccount/eso networkpolicy/tenant-default-deny \
            networkpolicy/tenant-allow limitrange/tenant-limits secretstore/openbao; do
@@ -253,6 +264,20 @@ if as_tenant create namespace "$PROBE_OTHER_NS" >/dev/null 2>"$WORK/ns-other.err
 else
   ok "tenant may not create the other tenant's namespace $PROBE_OTHER_NS"
 fi
+
+# Both groups are needed: tenant-members alone is a Capsule user that owns no
+# tenant, and the tenant's group alone is not a Capsule user at all.
+PROBE_OWN_NS="t-$TENANT-x$EPOCH"
+for g in oidc:tenant-members "$GROUP_SUBJECT"; do
+  if out="$(kubectl --context "$CONTEXT" --as "verify-$TENANT@tenant.invalid" --as-group "$g" \
+      create namespace "$PROBE_OWN_NS" --dry-run=server 2>&1)"; then
+    bad "a member of only $g may create $PROBE_OWN_NS"
+  elif printf '%s' "$out" | grep -qiE 'forbidden|denied|not allowed|cannot'; then
+    ok "a member of only $g may not create $PROBE_OWN_NS"
+  else
+    bad "creating $PROBE_OWN_NS as only $g was refused for the wrong reason: $out"
+  fi
+done
 
 # 4. Capsule's replicated objects are protected: no tenant delete, no tenant
 # NetworkPolicy write at all (the role is read-only for networkpolicies).

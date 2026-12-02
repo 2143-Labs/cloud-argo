@@ -1,4 +1,5 @@
 {{- include "tenant.validate" . -}}
+{{- $q := include "tenant.quota" . | fromYaml -}}
 {{- /*
 The Capsule Tenant. Members of the tenant's Pocket ID group own it: they create
 and delete their own namespaces, named t-<tenant>-<name>, up to maxNamespaces.
@@ -26,7 +27,7 @@ spec:
   forceTenantPrefix: true
   owners:
     - kind: Group
-      name: {{ printf "oidc:%s" .Values.oidcGroup | quote }}
+      name: {{ printf "oidc:%s" (include "tenant.group" .) | quote }}
       clusterRoles:
         - tenant-workloads
         - capsule-namespace-deleter
@@ -45,21 +46,21 @@ spec:
     - quota:
         - name: budget
           hard:
-            requests.cpu: {{ .Values.quota.cpu | quote }}
-            requests.memory: {{ .Values.quota.memory | quote }}
-            limits.cpu: {{ .Values.quota.limitsCpu | quote }}
-            limits.memory: {{ .Values.quota.limitsMemory | quote }}
-            requests.storage: {{ .Values.quota.storage | quote }}
-            persistentvolumeclaims: {{ .Values.quota.pvcs | quote }}
-            pods: {{ .Values.quota.pods | quote }}
-            services: {{ .Values.quota.services | quote }}
+            requests.cpu: {{ $q.cpu | quote }}
+            requests.memory: {{ $q.memory | quote }}
+            limits.cpu: {{ $q.limitsCpu | quote }}
+            limits.memory: {{ $q.limitsMemory | quote }}
+            requests.storage: {{ $q.storage | quote }}
+            persistentvolumeclaims: {{ $q.pvcs | quote }}
+            pods: {{ $q.pods | quote }}
+            services: {{ $q.services | quote }}
             # Tenant Services are ClusterIP only (platform/policy); these
             # are the second lock.
             services.nodeports: "0"
             services.loadbalancers: "0"
-            count/deployments.apps: {{ .Values.quota.deployments | quote }}
-            count/statefulsets.apps: {{ .Values.quota.statefulsets | quote }}
-            count/jobs.batch: {{ .Values.quota.jobs | quote }}
-            count/cronjobs.batch: {{ .Values.quota.cronjobs | quote }}
-            count/configmaps: {{ .Values.quota.configmaps | quote }}
-            count/secrets: {{ .Values.quota.secrets | quote }}
+            count/deployments.apps: {{ $q.deployments | quote }}
+            count/statefulsets.apps: {{ $q.statefulsets | quote }}
+            count/jobs.batch: {{ $q.jobs | quote }}
+            count/cronjobs.batch: {{ $q.cronjobs | quote }}
+            count/configmaps: {{ $q.configmaps | quote }}
+            count/secrets: {{ $q.secrets | quote }}

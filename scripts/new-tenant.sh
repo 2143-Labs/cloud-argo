@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# new-tenant.sh <name> - add a tenant to the cloud platform in one step.
+#
+# Writes tenants/<name>.yaml on a fresh checkout of origin/main (your checkout
+# and branch are never touched), opens a pull request and merges it. Everything
+# else converges on its own:
+#   * cloud cluster (Argo CD): the Capsule Tenant, the Argo project, the
+#     Gateway and, through the bao-tenant-<name> Job, the OpenBao namespace;
+#   * home cluster (cloud-tenants reconciler, every five minutes): the Pocket ID
+#     group, its members in tenant-members, the deSEC changes for
+#     *.<name>.cloud.2143.me and the repository 2143-Labs/tenant-<name>.
+# The only step left is adding people to the group in Pocket ID.
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+usage: scripts/new-tenant.sh <name> [--size small|medium|large] [--github <user>]
+                             [--group <pocket-id-group>] [--no-wildcard] [--no-merge]
+
+  <name>         lowercase letters and digits, at most 30 characters
+  --size         quota size (default small): small 1 CPU / 2Gi, medium 2 / 4Gi,
+                 large 6 / 8Gi of requests across all the tenant's namespaces
+  --github       the friend's GitHub username; gets push on 2143-Labs/tenant-<name>
+  --group        Pocket ID group (default tenant-<name>-admin)
+  --no-wildcard  no *.<name>.cloud.2143.me hostnames
+  --no-merge     open the pull request but leave it unmerged
+EOF
+}
+
+NAME=""
+SIZE="small"
+GITHUB=""
+GROUP=""
+WILDCARD=1
+MERGE=1
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --size) SIZE="${2:-}"; shift 2 || { usage >&2; exit 2; } ;;
+    --github) GITHUB="${2:-}"; shift 2 || { usage >&2; exit 2; } ;;
+    --group) GROUP="${2:-}"; shift 2 || { usage >&2; exit 2; } ;;
+    --no-wildcard) WILDCARD=0; shift ;;
+    --no-merge) MERGE=0; shift ;;
+    -h|--help) usage; exit 0 ;;
+    -*) printf 'unknown option: %s\n\n' "$1" >&2; usage >&2; exit 2 ;;
+    *)
+      if [ -n "$NAME" ]; then usage >&2; exit 2; fi
+      NAME="$1"; shift ;;
+  esac
+done
+
+fail_usage() { printf 'error: %s\n\n' "$1" >&2; usage >&2; exit 2; }
+[ -n "$NAME" ] || fail_usage "a tenant name is required"
+[[ "$NAME" =~ ^[a-z0-9]{1,30}$ ]] || fail_usage "name must be lowercase letters and digits, at most 30"
+case "$SIZE" in small|medium|large) ;; *) fail_usage "size must be small, medium or large" ;; esac
+if [ -n "$GITHUB" ] && ! [[ "$GITHUB" =~ ^[A-Za-z0-9-]{1,39}$ ]]; then
+  fail_usage "github must be a GitHub username"
+fi
+if [ -n "$GROUP" ] && ! [[ "$GROUP" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]]; then
+  fail_usage "group must match ^[A-Za-z0-9][A-Za-z0-9_.-]*$"
+fi
+for cmd in git gh; do
+  command -v "$cmd" >/dev/null 2>&1 || { echo "error: $cmd not found" >&2; exit 2; }
+done
+
+top="$(git rev-parse --show-toplevel)"
+git -C "$top" fetch -q origin main
+if git -C "$top" cat-file -e "origin/main:tenants/${NAME}.yaml" 2>/dev/null; then
+  echo "error: tenant ${NAME} already exists (tenants/${NAME}.yaml on origin/main)" >&2
+  exit 1
+fi
+
+wt="$(mktemp -d)"
+cleanup() { git -C "$top" worktree remove --force "$wt" >/dev/null 2>&1 || rm -rf "$wt"; }
+trap cleanup EXIT
+git -C "$top" worktree add -q --detach "$wt" origin/main
+
+file="tenants/${NAME}.yaml"
+{
+  printf '# Tenant %s. Created by scripts/new-tenant.sh on %s. Contract: tenants/README.md.\n' \
+    "$NAME" "$(date -u +%Y-%m-%d)"
+  printf 'tenant: %s\n' "$NAME"
+  printf 'size: %s\n' "$SIZE"
+  [ -z "$GITHUB" ] || printf 'github: %s\n' "$GITHUB"
+  [ -z "$GROUP" ] || printf 'oidcGroup: %s\n' "$GROUP"
+  [ "$WILDCARD" -eq 1 ] || printf 'wildcardTLS: false\n'
+} >"$wt/$file"
+
+if command -v helm >/dev/null 2>&1; then
+  helm template "$wt/charts/tenant" -f "$wt/$file" >/dev/null
+fi
+
+branch="tenant-${NAME}"
+git -C "$wt" add "$file"
+git -C "$wt" commit -q -m "feat(tenants): add ${NAME} (${SIZE})"
+git -C "$wt" push -q origin "HEAD:refs/heads/${branch}"
+gh pr create -R 2143-Labs/cloud-argo --head "$branch" --base main \
+  --title "feat(tenants): add ${NAME} (${SIZE})" \
+  --body "Adds tenant \`${NAME}\` (size ${SIZE}) with scripts/new-tenant.sh.
+The cloud cluster and the home cloud-tenants reconciler converge the rest."
+if [ "$MERGE" -eq 1 ]; then
+  gh pr merge "$branch" -R 2143-Labs/cloud-argo --squash --delete-branch
+fi
+
+group="${GROUP:-tenant-${NAME}-admin}"
+cat <<EOF
+
+Tenant ${NAME} $([ "$MERGE" -eq 1 ] && echo "is merged" || echo "has an open pull request").
+  People:     add them to the Pocket ID group ${group} at https://au.2143.me
+              (it appears there within five minutes).
+  Repository: https://github.com/2143-Labs/tenant-${NAME}$([ -n "$GITHUB" ] && echo " (${GITHUB} gets push)")
+EOF
+if [ "$WILDCARD" -eq 1 ]; then
+  echo "  Hostnames:  *.${NAME}.cloud.2143.me"
+fi
+echo "  Check:      scripts/verify-tenant.sh ${NAME}   (after about ten minutes)"
