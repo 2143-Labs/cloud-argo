@@ -8,6 +8,12 @@ and delete their own namespaces, named t-<tenant>-<name>, up to maxNamespaces.
     tenant-workloads (platform/rbac/tenant-workloads.yaml) and Capsule's own
     namespace deleter. No `admin`, so no NetworkPolicy, cert-manager,
     EndpointSlice or SecretStore writes.
+  * permissions.matchOwners (gitDeploy.enabled only) selects the TenantOwner
+    t-<tenant>-deployer (templates/gitdeploy.yaml). Capsule would also match
+    it by the projectcapsule.dev/tenant label alone, but only re-reconciles a
+    Tenant on TenantOwner changes when matchOwners is set (Capsule v0.15.2
+    internal/controllers/tenant/manager.go); without it the deployer would not
+    become an owner until the next full resync.
   * additionalRoleBindings gives the same role to the tenant's Argo deployer
     ServiceAccount (rbac.yaml), which tenant Applications sync as.
   * rules[].quota is the tenant-wide budget: one total across all of the
@@ -36,6 +42,12 @@ spec:
   runtimeClasses:
     allowed: [{{ .Values.runtimeClass | quote }}]
     default: {{ .Values.runtimeClass | quote }}
+  {{- if .Values.gitDeploy.enabled }}
+  permissions:
+    matchOwners:
+      - matchLabels:
+          projectcapsule.dev/tenant: {{ printf "t-%s" .Values.tenant | quote }}
+  {{- end }}
   additionalRoleBindings:
     - clusterRoleName: tenant-workloads
       subjects:
