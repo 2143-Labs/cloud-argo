@@ -7,8 +7,9 @@ namespace cap and the tenant-wide quota), the protected baseline Capsule copies
 into every tenant namespace (LimitRange, network policy, External Secrets
 ServiceAccount and SecretStore), the policy that labels each new namespace,
 `t-<tenant>-argo` with the Argo deployer ServiceAccount, the Argo CD AppProject
-and the edge Gateway. The tenant creates its own workload namespaces
-(`kubectl create ns t-<tenant>-<name>`), up to `maxNamespaces`.
+and the edge Gateway, plus (gitDeploy, on by default) the Application `root` that
+deploys `deploy/` from the tenant's repository. The tenant declares its own
+workload namespaces there as `Namespace` files, up to `maxNamespaces`.
 
 This file is documentation; the ApplicationSet only reads `*.yaml` here, so do
 not rename it to .yaml.

@@ -51,19 +51,24 @@ those items are closed, treat a tenant as a trusted friend, not as an untrusted 
 
 ## What a tenant gets
 
-For `tenants/alice.yaml` with `maxNamespaces: 5`, after alice has created `t-alice-web` and
-`t-alice-cron`:
+For `tenants/alice.yaml` with `maxNamespaces: 5`, after alice has declared `t-alice-web` and
+`t-alice-cron` in her repository:
 
 ```
-t-alice-web     workload   created by alice; Capsule fills it with the baseline
+t-alice-web     workload   declared in alice's repo (deploy/); Capsule fills it with the baseline
 t-alice-cron    workload   same
-t-alice-argo    Argo only  platform-owned; Applications and the deployer ServiceAccount
+t-alice-argo    Argo only  platform-owned; Application root, alice's Applications, the deployer
 ```
 
-- **Workload namespaces:** the tenant creates and deletes them with
-  `kubectl create ns t-alice-<name>`. Capsule accepts the first `maxNamespaces` and refuses the
-  next one; `t-alice-argo` is platform-owned, does not count, and the tenant cannot delete it.
-  Each new namespace is created with:
+- **Deploying from git:** Argo CD Application `root` in `t-alice-argo` applies `deploy/` of
+  `2143-Labs/tenant-alice` (recursive) within minutes of a push to `main`. That is the whole
+  workflow: git for manifests, OpenBao for secrets, the Argo CD UI for status and logs. kubectl
+  and the tailnet are optional, for debugging. See [Deploying from git](#deploying-from-git-gitdeploy).
+- **Workload namespaces:** declared as `Namespace` files under `deploy/` (or created with
+  `kubectl create ns t-alice-<name>` on the optional path). Capsule accepts the first
+  `maxNamespaces` and refuses the next one; `t-alice-argo` is platform-owned, does not count, and
+  the tenant cannot delete it. Removing a `Namespace` file never deletes the namespace; deleting
+  one takes the owner or the tenant's `kubectl delete ns`. Each new namespace is created with:
   - the label `2143.me/tenant=alice`, Pod Security Admission `restricted` at `latest` and the
     Capsule ownership label `capsule.clastix.io/tenant=t-alice`. The platform labels are added
     synchronously by the admission policy `tenant-alice-namespace`, and `tenant-namespace-guard`
@@ -88,11 +93,12 @@ t-alice-argo    Argo only  platform-owned; Applications and the deployer Service
   of the objects the tenant creates. A ResourceQuota in each namespace draws on that budget, so a
   second namespace shares it instead of getting its own.
 - **Argo:** their own AppProject `<t>`, which may deploy only from the repositories listed in
-  their file and only into `t-<t>-*`. ResourceQuota, LimitRange,
-  NetworkPolicy, Role and RoleBinding are blacklisted: they are the guardrails, and tenants
-  create Roles with `kubectl` instead. Applications, which they create with `kubectl` in
-  `t-<t>-argo`, sync as the ServiceAccount `t-<t>-argo:deployer`, which holds `tenant-workloads`
-  and nothing more, never as Argo's own controller.
+  their file and only into `t-<t>-*`. The only cluster-scoped kind it may sync is `Namespace`.
+  ResourceQuota, LimitRange, NetworkPolicy, Role and RoleBinding are blacklisted: they are the
+  guardrails, and tenants create Roles with `kubectl` instead (Argo v3.5.2, argo-cd #29436).
+  Every tenant Application (`root` and the ones they declare in `t-<t>-argo`) syncs as the
+  ServiceAccount `t-<t>-argo:deployer`, which holds `tenant-workloads` and nothing more, never as
+  Argo's own controller.
 - **Ingress:** one Gateway `t-<t>` with one HTTPS listener per reviewed hostname, plus
   `*.<t>.cloud.2143.me` when `wildcardTLS` is on. Routes in their namespaces attach through the
   `2143.me/tenant=<t>` selector.
@@ -103,8 +109,10 @@ t-alice-argo    Argo only  platform-owned; Applications and the deployer Service
 
 ## What a tenant cannot do
 
-- Exceed `maxNamespaces`, or create a namespace outside `t-<t>-*`. `t-<t>-argo` is
-  platform-owned: the tenant cannot delete it.
+- Exceed `maxNamespaces`, or create a namespace outside `t-<t>-*`, whether with kubectl or from
+  git. `t-<t>-argo` is platform-owned: the tenant cannot delete it.
+- Create Roles or RoleBindings from git (blacklisted until Argo includes argo-cd #29436); those
+  take the optional kubectl path.
 - Add, change or remove the platform labels on their namespaces (`2143.me/`,
   `pod-security.kubernetes.io/` or `capsule.clastix.io/`), or edit or delete a replicated
   baseline object.
@@ -193,6 +201,8 @@ About ten minutes after the merge:
 
 ```bash
 kubectl --context platform-admin -n argocd get application tenant-<t>    # Synced Healthy
+kubectl --context platform-admin -n t-<t>-argo get application root      # Synced Healthy
+kubectl --context platform-admin get ns t-<t>-web                        # Active (from deploy/namespace.yaml)
 kubectl --context platform-admin get tenant t-<t>                        # Ready
 kubectl --context platform-admin -n openbao logs job/bao-tenant-<t>      # ends "Members of Pocket ID group ..."
 scripts/verify-tenant.sh <t>                                             # add --edge once a route exists
@@ -200,33 +210,30 @@ scripts/verify-tenant.sh <t>                                             # add -
 
 Every check must pass. The script creates and deletes its own throwaway namespaces as the tenant,
 then proves the slice from inside them, so it exercises the same admission path a friend's
-`kubectl create ns` and `kubectl apply` take. For a wildcard tenant, also check that
+namespaces and workloads take (from git through the deployer, or with kubectl). For a wildcard tenant, also check that
 `kubectl -n traefik get certificate t-<t>-wildcard-tls` is Ready. If it is not 20 minutes after the
 reconciler logged the deSEC policy, delete the failed request so it reissues:
 `kubectl -n traefik delete certificaterequest -l cert-manager.io/certificate-name=t-<t>-wildcard-tls`.
 
 ### 4. Hand-off message (owner)
 
-Send it once the member is in `tenant-<t>-admin` and five minutes have passed (the
-reconciler's run that admits them to the tailnet). Fill in `<t>`:
+Send it once the member is in `tenant-<t>-admin` and has push access to the repository. Fill in
+`<t>`:
 
 ```text
-Your slice on the 2143 cloud is ready. Everything is in the README at
-https://github.com/2143-Labs/tenant-<t>, under "Getting access". In short:
+Your slice on the 2143 cloud is ready. You only need git and a browser:
 
-1. Install kubectl, kubelogin and Tailscale (per-OS commands in the README).
-2. Join the platform tailnet: sudo tailscale up --login-server https://net.cloud.2143.me
-   and sign in with Pocket ID. While connected, all your DNS goes through it and any
-   other tailnet is off; sudo tailscale down undoes that. If you already use the
-   Tailscale app on a Mac, add an account instead (README, step 1).
-3. mkdir -p ~/.kube
-   curl -fsSLo ~/.kube/cloud.yaml https://raw.githubusercontent.com/2143-Labs/cloud-argo/main/docs/kubeconfig.yaml
-   export KUBECONFIG=~/.kube/cloud.yaml
-   kubectl get ns        (opens Pocket ID in a browser; rerun if it times out)
-4. Your namespaces are t-<t>-<name>, up to 5 (kubectl create ns t-<t>-web).
-   Hostnames: *.<t>.cloud.2143.me. Pods must meet the security settings in the README.
-5. Secrets: https://bao.cloud.2143.me/ui/, namespace t-<t>, method OIDC, role tenant, under kv/.
-6. Argo CD: https://argo.cloud.2143.me, project <t>.
+1. Repo: https://github.com/2143-Labs/tenant-<t>. Push to main and Argo CD deploys
+   everything under deploy/ within a few minutes. deploy/namespace.yaml already
+   declares your first namespace, t-<t>-web; the README has examples (a web app,
+   a Helm chart, more namespaces) and the security settings pods must meet.
+2. Status and pod logs: https://argo.cloud.2143.me (sign in with Pocket ID),
+   Application root.
+3. Secrets: https://bao.cloud.2143.me/ui/, namespace t-<t>, method OIDC, role
+   tenant, under kv/. Reference them with an ExternalSecret (README, "Secrets").
+4. Hostnames: *.<t>.cloud.2143.me.
+
+kubectl is optional, for debugging only (README, last section).
 ```
 
 Record the tenant on the operator board.
@@ -236,7 +243,7 @@ Record the tenant on the operator board.
 |Change|How|
 |---|---|
 |Quota or LimitRange|Change `size`, or override single keys in `quota`/`limitRange`, in `tenants/<t>.yaml` and merge. The quota is the tenant's total across all its namespaces. Check capacity first.|
-|More namespaces|The tenant creates them: `kubectl create ns t-<t>-<name>`, up to `maxNamespaces`. No platform change is needed unless the cap blocks them; raise `maxNamespaces` (1 to 10). A new namespace shares the tenant-wide quota.|
+|More namespaces|The tenant declares them as `Namespace` files in `deploy/` (or `kubectl create ns t-<t>-<name>`), up to `maxNamespaces`. No platform change is needed unless the cap blocks them; raise `maxNamespaces` (1 to 10). A new namespace shares the tenant-wide quota.|
 |Bandwidth|Set or clear `bandwidth`. It is stamped on namespaces created afterwards; existing namespaces keep the old value, and recreating one deletes its volumes.|
 |New concrete hostname|Add it to `hostnames`. DNS is covered by the platform wildcard. A new listener and an HTTP-01 Certificate appear; on a wildcard tenant the Gateway uses DNS-01 for every listener.|
 |Turn on `wildcardTLS`|Set `wildcardTLS: true`; the home reconciler makes the two deSEC changes within five minutes. The Gateway's issuer annotation switches every listener to DNS-01, because a Gateway carries one issuer annotation.|
@@ -292,19 +299,20 @@ API server, Capsule, Argo CD, OpenBao and headscale all read the `groups` claim,
 ACL admits every personal device to the API ports. Nothing in git changes per person.
 
 **Add (owner):** in Pocket ID at `au.2143.me`, create their user if they have none and add them to
-`tenant-<t>-admin`. The home reconciler adds them to `tenant-members` within five minutes; until
-then the tailnet and `kubectl create ns` refuse them. If they should push to the tenant
-repository, add them as a collaborator there too (GitHub is not driven by Pocket ID; only the
+`tenant-<t>-admin`. Argo CD and OpenBao accept them at once; the home reconciler adds them to
+`tenant-members` within five minutes, and until then the optional tailnet and kubectl path
+refuses them. They push to the tenant repository to deploy, so add them as a collaborator there
+too (GitHub is not driven by Pocket ID; only the
 tenant file's `github:` user is invited automatically):
 
 ```bash
 gh api -X PUT repos/2143-Labs/tenant-<t>/collaborators/<github-user> -f permission=push
 ```
 
-**Then the member** follows "Getting access" in their tenant repository's README
-(`2143-Labs/tenant-<t>`, from `2143-Labs/tenant-template`): tools per OS, the tailnet (which takes
-over the device's DNS and switches off any other tailnet while connected), the shared kubeconfig
-`docs/kubeconfig.yaml`, and the Argo CD and OpenBao UIs. The kubeconfig's redirect must stay
+**Then the member** follows their tenant repository's README (`2143-Labs/tenant-<t>`, from
+`2143-Labs/tenant-template`): pushing to `deploy/`, the Argo CD and OpenBao UIs, and, only if they
+want kubectl for debugging, tools per OS, the tailnet (which takes over the device's DNS and
+switches off any other tailnet while connected) and the shared kubeconfig `docs/kubeconfig.yaml`. The kubeconfig's redirect must stay
 `http://localhost:8000`, the one registered on `cloud-kube`. To change those steps, edit the
 template and then each existing tenant repository: the reconciler fills in the name once and never
 updates a README afterwards.
@@ -356,7 +364,9 @@ everything in them. That is the point of no return for data, so step 2 comes fir
    kubectl --context platform-admin -n t-<t>-argo delete applications --all
    ```
 
-   Their finalizers prune what each Application deployed.
+   Their finalizers prune what each Application deployed. `root` (gitDeploy) has no finalizer
+   and comes back from the tenant chart until step 4; its objects, and every namespace, go with
+   the Tenant there.
 4. **Remove the tenant from git (pull request):** delete `tenants/<t>.yaml`. Nothing else in git
    is per tenant.
 
@@ -413,6 +423,7 @@ everything in them. That is the point of no return for data, so step 2 comes fir
 |OpenBao tenant script and its Job|`charts/tenant/files/bao-tenant.sh`, `charts/tenant/templates/openbao-job.yaml`|
 |Onboarding script|`scripts/new-tenant.sh`|
 |Home reconciler (Pocket ID, deSEC, GitHub)|`workloads/cloud-tenants/` in `2143-Labs/argo`|
+|Deploy from git (`root`, deployer TenantOwner)|`charts/tenant/templates/gitdeploy.yaml`, `platform/rbac/tenant-deployer-namespaces.yaml`|
 |Isolation checks|`scripts/verify-tenant.sh`|
 |Canary workload|`examples/canary/`|
 
@@ -435,7 +446,50 @@ kubectl -n <tenant-ns> exec <pod> -- cat /proc/net/nf_conntrack | grep <edge-ip>
 
 Then add it to `edge.sources`.
 
+## Deploying from git (gitDeploy)
+
+`gitDeploy.enabled` (default on; `canary` opts out) makes the tenant chart render:
+
+- Application `root` in `t-<t>-argo`, project `<t>`: `deploy/` of the tenant's first repository,
+  recursive, destination `t-<t>-web`, automated prune and self-heal, `retry.refresh` so a retry
+  uses the latest commit. No resources finalizer (deleting `root` never deletes what it
+  deployed) and no ServerSideApply (client-side apply keeps the labels the namespace policy
+  stamps on create).
+- `TenantOwner` `t-<t>-deployer` (label `projectcapsule.dev/tenant: t-<t>`): Capsule makes the
+  deployer an owner of Tenant `t-<t>` and a Capsule user, so it gets `capsule-namespace-provisioner`
+  and may create `t-<t>-*` namespaces within `maxNamespaces`. The Tenant selects it through
+  `spec.permissions.matchOwners`: Capsule v0.15.2 only re-reconciles a Tenant on TenantOwner
+  changes when `matchOwners` is set.
+- A ClusterRoleBinding to `tenant-deployer-namespaces` (`get` on namespaces): Argo's apply reads a
+  namespace before creating it. No list or watch.
+- `Namespace` in the AppProject's `clusterResourceWhitelist`, and the deployer as a second subject
+  of the RoleBinding `tenant-argo-applications`, so Applications can be declared in git.
+
+Two cluster-wide admission changes keep the deployer under the same rules as tenant users: the
+Capsule namespace webhook (`platform/capsule/values.yaml`) and `tenant-namespace-guard` match
+`system:serviceaccount:t-*-argo:deployer` as well as `oidc:tenant-*`, and the guard also protects
+the `2143.me/` and `capsule.clastix.io/` annotations. Proven on `demo`: a namespace outside the
+prefix (`t-ewan-intrude`) is refused by Capsule, a `pod-security.kubernetes.io/enforce: privileged`
+label by the guard.
+
+Behaviour tenants meet (also in the tenant README):
+
+- **Namespaces are never pruned.** Capsule puts an ownerReference to the Tenant on every tenant
+  namespace, and Argo never prunes a live object with an ownerReference
+  (`gitops-engine/pkg/cache/cluster.go`). Removing a `Namespace` file leaves the namespace and its
+  data; deleting one takes `kubectl delete ns` (tenant) or the owner.
+- **Workloads for a brand-new namespace go in a child Application.** Argo pre-creates only the
+  Application's destination namespace before its dry run; any other object in a namespace that
+  does not exist yet is refused at the dry run (the impersonated deployer has no RoleBinding
+  there), and the whole sync fails. A child Application whose destination is the new namespace
+  avoids it.
+- **Child Applications should carry `resources-finalizer.argocd.argoproj.io`**, so removing the
+  file deletes what they deployed.
+
 ## Known gap: creating Applications through the Argo UI or CLI
+
+Applications declared in the tenant's repository (`deploy/`, applied by `root`) are the supported
+path; nothing below is needed for that.
 
 `application.namespaces: "t-*-argo"` (`bootstrap/argocd/cmd-params.yaml`) lets Argo watch those
 namespaces. The vendored `argocd-application-controller` ClusterRole can patch Applications
@@ -445,5 +499,5 @@ The `argocd-server` ClusterRole in the vendored install grants `applications` on
 watch cluster-wide, plus delete, get and patch on `*/*`. Creating or editing an Application from
 the UI or with `argocd app create` therefore fails until Argo's
 `examples/k8s-rbac/argocd-server-applications` ClusterRole and binding are added to
-`bootstrap/argocd/`. Until then, `kubectl apply` of the Application into `t-<t>-argo` is the
-supported path.
+`bootstrap/argocd/`. Until then, declare the Application in git, or `kubectl apply` it into
+`t-<t>-argo` on the optional kubectl path.
