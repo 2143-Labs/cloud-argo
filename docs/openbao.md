@@ -188,7 +188,25 @@ child namespaces or token creation, even inside their own namespace. With
 `path "*"` a tenant could repoint `auth/kubernetes/config` at its own server
 and collect OpenBao's ServiceAccount token on the next `eso` login. Re-running
 the script rewrites the policy, which is how a namespace created before this
-change is fixed. The tenant chart's
+change is fixed.
+
+The one exception is GitHub Actions. The script also enables the JWT mount
+`github-actions/` in every tenant namespace (issuer
+`https://token.actions.githubusercontent.com`, lease 5m default and 15m max,
+re-tuned on every run) and writes the policy `github-ci`: read on
+`kv/data/registry` and `kv/data/ci/*`. Tenants write the roles under
+`auth/github-actions/role/*` themselves, and `tenant-admin` constrains them
+with `required_parameters` and `allowed_parameters`: `role_type=jwt`,
+`bound_audiences=https://bao.cloud.2143.me`, a required `bound_subject`
+starting with `repo:`, and `token_policies=github-ci`; any other parameter
+outside a short list (`user_claim`, `bound_claims`, `claim_mappings`, token TTLs
+and uses) is refused, so `policies`, `token_period` and `token_bound_cidrs` are
+too. The mount's config and tuning stay with the provisioner. The worst a
+tenant can do is let some repository read its own `kv/registry` and `kv/ci/*`.
+OpenBao applies parameter constraints to reads as well, so tenants list,
+rewrite and delete roles but cannot read one back. `scripts/test-bao-ci-acl.sh`
+checks all of this with a tenant-admin token. How tenants use it is in
+`docs/tenancy.md` (CI: pushing from GitHub Actions). The tenant chart's
 SecretStores use `provider.namespace: t-<tenant>`, `path: kv`, `role: eso`. Onboarding
 is in `docs/tenancy.md`; removal is `bao namespace delete t-<tenant>`
 (offboarding step 5), because the provisioner cannot delete.

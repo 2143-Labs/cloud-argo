@@ -200,6 +200,12 @@ path "+/auth/oidc/config" { capabilities = ["create", "update"] }
 path "+/auth/oidc/role/tenant" { capabilities = ["create", "update"] }
 path "+/sys/policies/acl/eso-read" { capabilities = ["create", "update"] }
 path "+/sys/policies/acl/tenant-admin" { capabilities = ["create", "update"] }
+# GitHub Actions login: the JWT mount, its tuning and config, and the one
+# policy its roles may grant. The roles themselves are the tenant's.
+path "+/sys/auth/github-actions" { capabilities = ["create", "update", "sudo"] }
+path "+/sys/auth/github-actions/tune" { capabilities = ["update", "sudo"] }
+path "+/auth/github-actions/config" { capabilities = ["create", "update"] }
+path "+/sys/policies/acl/github-ci" { capabilities = ["create", "update"] }
 # The cloud-openbao client secret the tenant OIDC mounts need.
 path "platform/data/openbao/tenant-oidc" { capabilities = ["read"] }
 # Registry credentials (registry.enabled): create once, never overwrite.
