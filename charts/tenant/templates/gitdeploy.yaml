@@ -11,7 +11,8 @@ tailnet, no kubectl.
     `root` never deletes what it deployed; no ServerSideApply, so client-side
     apply keeps the labels the namespace policy stamps on create.
   * TenantOwner t-<tenant>-deployer: makes the deployer an owner of Capsule
-    Tenant t-<tenant> (matched by the projectcapsule.dev/tenant label) and,
+    Tenant t-<tenant> (selected by the Tenant's permissions.matchOwners,
+    tenant.yaml) and,
     through aggregate, a Capsule user, so Capsule binds it to
     capsule-namespace-provisioner and lets it create t-<tenant>-<name>
     namespaces inside the tenant's namespace quota. In those namespaces it
