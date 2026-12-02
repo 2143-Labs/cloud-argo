@@ -18,7 +18,12 @@
 #   * kubernetes auth (in-cluster config) + one role per consumer namespace
 #   * KV v2 mount `platform/`
 #   * OIDC auth (Pocket ID) + role `default` for the platform-admins group
-#   * policies: platform-admin, eso-<namespace>, openbao-snapshot
+#   * policies: platform-admin, eso-<namespace>, openbao-snapshot,
+#     tenant-provisioner
+#   * kubernetes role tenant-provisioner (ServiceAccount openbao/tenant-provisioner,
+#     used by each tenant's bao-tenant-<tenant> Job)
+#   * KV entry platform/openbao/tenant-oidc (key clientSecret): the cloud-openbao
+#     client secret, which the tenant Jobs write into each tenant's OIDC mount
 #
 # It prints the secret paths the owner still has to seed; it never writes or
 # prints a secret value.
@@ -145,6 +150,32 @@ path "sys/storage/raft/snapshot" {
 POLICY
 say "policy openbao-snapshot: written"
 
+# tenant-provisioner: what charts/tenant/files/bao-tenant.sh needs when the
+# tenant chart's Job runs it, and nothing more. Root-namespace policies apply
+# to child namespaces as <ns>/<path>; "+" matches exactly one whole segment,
+# and only t-<tenant> namespaces exist at the first level.
+bao policy write tenant-provisioner - >/dev/null <<'POLICY'
+# Create and look up tenant namespaces. No delete.
+path "sys/namespaces" { capabilities = ["list"] }
+path "sys/namespaces/*" { capabilities = ["read", "update", "list"] }
+# Inside a first-level namespace (only t-<tenant> exist): exactly what
+# charts/tenant/files/bao-tenant.sh writes. "+" is one whole path segment.
+path "+/sys/mounts" { capabilities = ["read"] }
+path "+/sys/mounts/kv" { capabilities = ["create", "update"] }
+path "+/sys/auth" { capabilities = ["read"] }
+path "+/sys/auth/kubernetes" { capabilities = ["create", "update", "sudo"] }
+path "+/sys/auth/oidc" { capabilities = ["create", "update", "sudo"] }
+path "+/auth/kubernetes/config" { capabilities = ["create", "update"] }
+path "+/auth/kubernetes/role/eso" { capabilities = ["create", "update"] }
+path "+/auth/oidc/config" { capabilities = ["create", "update"] }
+path "+/auth/oidc/role/tenant" { capabilities = ["create", "update"] }
+path "+/sys/policies/acl/eso-read" { capabilities = ["create", "update"] }
+path "+/sys/policies/acl/tenant-admin" { capabilities = ["create", "update"] }
+# The cloud-openbao client secret the tenant OIDC mounts need.
+path "platform/data/openbao/tenant-oidc" { capabilities = ["read"] }
+POLICY
+say "policy tenant-provisioner: written"
+
 # --- Kubernetes auth roles -------------------------------------------------
 # One role per consumer namespace, bound to ServiceAccount `eso` in that
 # namespace only. Role name == namespace is the convention the SecretStores use.
@@ -164,6 +195,14 @@ bao write auth/kubernetes/role/openbao-snapshot \
   policies=openbao-snapshot \
   ttl=1h >/dev/null
 say "kubernetes role openbao-snapshot: written"
+
+# Each tenant's bao-tenant-<tenant> Job (charts/tenant/templates/openbao-job.yaml)
+# runs as ServiceAccount openbao/tenant-provisioner.
+bao write auth/kubernetes/role/tenant-provisioner \
+  bound_service_account_names=tenant-provisioner \
+  bound_service_account_namespaces=openbao \
+  policies=tenant-provisioner ttl=15m >/dev/null
+say "kubernetes role tenant-provisioner: written"
 
 # --- OIDC (Pocket ID) ------------------------------------------------------
 # Client ID is public; the secret is read without echo, used, then unset.
@@ -198,8 +237,13 @@ bao write auth/oidc/config - >/dev/null <<CONFIG
   "default_role": "default"
 }
 CONFIG
-unset BAO_OIDC_CLIENT_SECRET
 say "auth oidc/config: written"
+
+# The tenant Jobs configure each tenant's OIDC mount with the same client, so
+# they read the secret from here (stdin, never argv; no trailing newline).
+printf '%s' "$BAO_OIDC_CLIENT_SECRET" | bao kv put -mount=platform openbao/tenant-oidc clientSecret=- >/dev/null
+unset BAO_OIDC_CLIENT_SECRET
+say "platform/openbao/tenant-oidc: stored"
 
 # Role `default`: members of the Pocket ID group platform-admins become
 # platform-admin. `bound_claims` matches membership in a list-valued claim.
@@ -239,6 +283,7 @@ Seed them with scripts/bao-seed-platform.sh (prompts with echo off, stores
 without a trailing newline). Do not use `bao kv put key=-` by hand: it keeps
 the newline Enter adds, which breaks tokens.
 
-The root token and client secrets are NOT stored here. Revoke the root token
+The root token is NOT stored here; the cloud-openbao client secret is, at
+platform/openbao/tenant-oidc, for the tenant Jobs. Revoke the root token
 when done: bao token revoke -self
 SEEDS

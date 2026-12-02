@@ -2,13 +2,21 @@
 # Create (or reconcile) one friend tenant inside OpenBao.
 #
 # Usage:
-#   kubectl -n openbao cp scripts/bao-tenant.sh openbao-0:/tmp/bao-tenant.sh
+#   kubectl -n openbao cp charts/tenant/files/bao-tenant.sh openbao-0:/tmp/bao-tenant.sh
 #   kubectl -n openbao exec -it openbao-0 -- \
 #     env BAO_ADDR=https://127.0.0.1:8200 BAO_CACERT=/openbao/tls/ca.crt sh /tmp/bao-tenant.sh <tenant>
 #
 # (or run it from a workstation with the bao CLI against a port-forward).
 # BAO_TOKEN, BAO_OIDC_CLIENT_ID and BAO_OIDC_CLIENT_SECRET may be supplied as
 # environment variables to skip the prompts.
+#
+# The tenant chart runs this script as the PostSync Job bao-tenant-<tenant>
+# (charts/tenant/templates/openbao-job.yaml), which sets:
+#   BAO_K8S_ROLE=tenant-provisioner  log in with the pod's ServiceAccount token
+#                                    through the root kubernetes auth role
+#   BAO_OIDC_SECRET_FROM_KV=1        read the cloud-openbao client secret from
+#                                    platform/openbao/tenant-oidc (key
+#                                    clientSecret), stored by bao-bootstrap.sh
 #
 # An optional second argument names the Pocket ID group whose members get the
 # tenant's OIDC role; it must match `oidcGroup` in tenants/<tenant>.yaml and
@@ -33,8 +41,8 @@ if [ $# -lt 1 ] || [ -z "${1:-}" ]; then
   exit 2
 fi
 TENANT="$1"
-if ! printf '%s' "$TENANT" | grep -Eq '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$'; then
-  echo "error: tenant must match ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$" >&2
+if ! printf '%s' "$TENANT" | grep -Eq '^[a-z0-9]+$'; then
+  echo "error: tenant must match ^[a-z0-9]+$" >&2
   exit 2
 fi
 
@@ -51,6 +59,18 @@ if ! command -v bao >/dev/null 2>&1; then
   exit 1
 fi
 : "${BAO_ADDR:?set BAO_ADDR, e.g. https://openbao-active.openbao.svc:8200}"
+
+# Namespace creation and lookup must happen at the root namespace; a leftover
+# BAO_NAMESPACE from the caller's shell would silently target the wrong place.
+# The kubernetes login and the client-secret read below are root-namespace too.
+unset BAO_NAMESPACE
+
+# In-cluster run (the tenant chart's Job): log in as the pod's ServiceAccount.
+if [ -z "${BAO_TOKEN:-}" ] && [ -n "${BAO_K8S_ROLE:-}" ]; then
+  BAO_TOKEN="$(bao write -field=token auth/kubernetes/login role="$BAO_K8S_ROLE" \
+    jwt=@/var/run/secrets/kubernetes.io/serviceaccount/token)"
+  export BAO_TOKEN
+fi
 
 # Read from the controlling terminal: this script may be fed to `sh` on stdin,
 # so reading stdin would consume the script itself.
@@ -84,10 +104,6 @@ if [ -z "${BAO_TOKEN:-}" ]; then
   export BAO_TOKEN
 fi
 
-# Namespace creation and lookup must happen at the root namespace; a leftover
-# BAO_NAMESPACE from the caller's shell would silently target the wrong place.
-unset BAO_NAMESPACE
-
 say() { printf '%s\n' "$*"; }
 
 if ! bao status >/dev/null 2>&1; then
@@ -103,6 +119,11 @@ if bao namespace list | awk '{print $1}' | grep -qx "${BAO_NS}/"; then
 else
   bao namespace create "$BAO_NS" >/dev/null
   say "namespace ${BAO_NS}: created"
+fi
+
+# The cloud-openbao client secret, stored once by bao-bootstrap.sh.
+if [ -z "${BAO_OIDC_CLIENT_SECRET:-}" ] && [ "${BAO_OIDC_SECRET_FROM_KV:-0}" = 1 ]; then
+  BAO_OIDC_CLIENT_SECRET="$(bao kv get -mount=platform -field=clientSecret openbao/tenant-oidc)"
 fi
 
 # Everything below this line acts inside the tenant namespace.
@@ -211,10 +232,11 @@ path "sys/mounts" {
 POLICY
 say "policy tenant-admin: written (kv/ only)"
 
-# The exact callback URI for a namespaced OIDC mount is not documented; the
-# namespace-prefixed API path and the root UI path are both allowed so login
-# works whichever OpenBao presents. Marked UNVERIFIED in docs/openbao.md until
-# a tenant login is exercised (A10).
+# Redirect URIs: the namespace-prefixed API path (CLI and direct API logins),
+# the root UI path, the UI path with ?namespace= (what the UI sends for a
+# namespaced login, ui/app/adapters/role-jwt.js in OpenBao 2.6.2; without it a
+# tenant's UI login fails with "Missing auth_url"), and the CLI's local
+# listener.
 bao write auth/oidc/role/tenant - >/dev/null <<ROLE
 {
   "role_type": "oidc",
@@ -226,6 +248,7 @@ bao write auth/oidc/role/tenant - >/dev/null <<ROLE
   "allowed_redirect_uris": [
     "https://bao.cloud.2143.me/v1/${BAO_NS}/auth/oidc/oidc/callback",
     "https://bao.cloud.2143.me/ui/vault/auth/oidc/oidc/callback",
+    "https://bao.cloud.2143.me/ui/vault/auth/oidc/oidc/callback?namespace=${BAO_NS}",
     "http://localhost:8250/oidc/callback"
   ],
   "token_policies": ["tenant-admin"],
@@ -234,15 +257,5 @@ bao write auth/oidc/role/tenant - >/dev/null <<ROLE
 ROLE
 say "auth oidc/role/tenant: written (group ${GROUP} -> tenant-admin)"
 
-cat <<EOF
-
-Tenant ${TENANT} is configured. Remaining owner steps:
-  1. Pocket ID: add the member to group ${GROUP}, and register these
-     redirect URIs on the cloud-openbao client:
-       https://bao.cloud.2143.me/v1/${BAO_NS}/auth/oidc/oidc/callback
-       https://bao.cloud.2143.me/ui/vault/auth/oidc/oidc/callback
-  2. Seed tenant secrets at kv/<name> inside namespace ${BAO_NS}:
-       BAO_NAMESPACE=${BAO_NS} bao kv put kv/<name> <key>=-   (value on stdin)
-  3. The tenant chart renders the SecretStore in each t-${TENANT}-* namespace
-     with provider.namespace=${BAO_NS}, path=kv, role=eso.
-EOF
+say "Tenant ${TENANT} is configured in OpenBao namespace ${BAO_NS}."
+say "Members of Pocket ID group ${GROUP} sign in at https://bao.cloud.2143.me/ui/ (namespace ${BAO_NS}, method OIDC, role tenant)."

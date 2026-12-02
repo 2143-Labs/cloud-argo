@@ -12,7 +12,7 @@ External Secrets reads from it; people log in through Pocket ID.
 | Namespace | `platform/openbao/namespace/namespace.yaml` (label `2143.me/home-allowed=true`) |
 | Public route | `apps/openbao-route.yaml`, `platform/openbao-route/` |
 | Bootstrap script | `scripts/bao-bootstrap.sh` |
-| Tenant script | `scripts/bao-tenant.sh` |
+| Tenant script | `charts/tenant/files/bao-tenant.sh` |
 | Snapshot CronJob | `apps/openbao-snapshots.yaml`, `platform/openbao-snapshots/` |
 | Seed script | `scripts/bao-seed-platform.sh` |
 | ESO contract | `platform/external-secrets/README.md` |
@@ -162,7 +162,7 @@ state; wipe their raft data after the restore point is confirmed).
 
 ## Tenants (OpenBao namespaces)
 
-`scripts/bao-tenant.sh <tenant> <group>` creates `t-<tenant>` with KV `kv/`,
+`charts/tenant/files/bao-tenant.sh <tenant> <group>` creates `t-<tenant>` with KV `kv/`,
 kubernetes auth (role `eso` bound to SA `eso` in `t-<tenant>-*`) and OIDC (role
 `tenant` bound to the Pocket ID group, `tenant-<tenant>-admin` by convention,
 policy `tenant-admin`). It is idempotent and prints the Pocket ID redirect URIs

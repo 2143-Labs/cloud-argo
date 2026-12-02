@@ -138,7 +138,7 @@ edge:
 # OpenBao namespace and path the tenant's SecretStores read.
 openbao:
   server: https://openbao-active.openbao.svc:8200
-  # OpenBao namespace created for this tenant by scripts/bao-tenant.sh.
+  # OpenBao namespace created for this tenant by charts/tenant/files/bao-tenant.sh.
   namespace: ""            # defaults to t-<tenant>
   kvMount: kv
   authMount: kubernetes
