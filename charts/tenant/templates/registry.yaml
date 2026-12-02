@@ -1,0 +1,444 @@
+{{- include "tenant.validate" . -}}
+{{- /*
+The tenant's private container registry (zot), run by the platform, not by the
+tenant: namespace registry-<tenant> carries no 2143.me/tenant label, so no
+tenant policy, quota or gVisor injection applies, and the tenant cannot edit it.
+
+  * Storage: a static local PersistentVolume on the fixed-size ext4 image that
+    dotfiles-platform mounts at /var/lib/tenant-registry/<tenant> on
+    registry.node (custom.platform.registryTenants). local-path would not cap
+    the size. reclaimPolicy Retain: removing the registry keeps the images.
+  * Credentials: htpasswd and the cleaner's password come from OpenBao
+    platform/registry-<tenant>/zot through role registry-<tenant>
+    (scripts/bao-bootstrap.sh). The tenant's push and pull users live in its own
+    OpenBao namespace (kv/registry); every tenant namespace gets the pull Secret
+    registry-pull from the baseline (templates/baseline.yaml).
+  * Cleaner: a sidecar (files/registry-cleaner.py) that deletes the oldest
+    images through zot's API while the volume is above cleanerThreshold, never
+    the newest image of a repository. zot's GC frees the blobs after gcDelay.
+  * Edge: a dedicated Gateway in the traefik namespace with one listener for
+    registry.<tenant>.<domain>, reusing the tenant's wildcard certificate Secret
+    (no cert-manager annotation, so no second Certificate). Only this namespace
+    may attach routes to it.
+*/}}
+{{- if .Values.registry.enabled }}
+{{- $ns := printf "registry-%s" .Values.tenant }}
+{{- $host := printf "registry.%s.%s" .Values.tenant .Values.domain }}
+{{- $path := printf "/var/lib/tenant-registry/%s" .Values.tenant }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $ns | quote }}
+  labels:
+    {{- include "tenant.registryLabels" . | nindent 4 }}
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: latest
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: {{ $ns | quote }}
+  labels:
+    {{- include "tenant.registryLabels" . | nindent 4 }}
+spec:
+  capacity:
+    storage: {{ .Values.registry.size | quote }}
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  volumeMode: Filesystem
+  local:
+    path: {{ $path | quote }}
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values:
+                - {{ .Values.registry.node | quote }}
+  claimRef:
+    namespace: {{ $ns | quote }}
+    name: zot
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: zot
+  namespace: {{ $ns | quote }}
+  labels:
+    {{- include "tenant.registryLabels" . | nindent 4 }}
+spec:
+  storageClassName: ""
+  volumeName: {{ $ns | quote }}
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: {{ .Values.registry.size | quote }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: eso
+  namespace: {{ $ns | quote }}
+  labels:
+    {{- include "tenant.registryLabels" . | nindent 4 }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Values.openbao.caConfigMap | quote }}
+  namespace: {{ $ns | quote }}
+  labels:
+    {{- include "tenant.registryLabels" . | nindent 4 }}
+data:
+  {{ .Values.openbao.caKey }}: |
+    {{- required "openbao.caBundle must be the OpenBao CA PEM" .Values.openbao.caBundle | nindent 4 }}
+---
+# Reads platform/registry-<tenant>/* only (root OpenBao namespace).
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata:
+  name: openbao
+  namespace: {{ $ns | quote }}
+  labels:
+    {{- include "tenant.registryLabels" . | nindent 4 }}
+spec:
+  provider:
+    openBao:
+      server: {{ .Values.openbao.server | quote }}
+      path: platform
+      version: v2
+      caProvider:
+        type: ConfigMap
+        name: {{ .Values.openbao.caConfigMap | quote }}
+        key: {{ .Values.openbao.caKey | quote }}
+      auth:
+        kubernetes:
+          path: {{ .Values.openbao.authMount | quote }}
+          role: {{ $ns | quote }}
+          serviceAccountRef:
+            name: eso
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: zot-htpasswd
+  namespace: {{ $ns | quote }}
+  labels:
+    {{- include "tenant.registryLabels" . | nindent 4 }}
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: openbao
+    kind: SecretStore
+  target:
+    name: zot-htpasswd
+    creationPolicy: Owner
+  data:
+    - secretKey: htpasswd
+      remoteRef:
+        key: {{ printf "%s/zot" $ns | quote }}
+        property: htpasswd
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: zot-cleaner
+  namespace: {{ $ns | quote }}
+  labels:
+    {{- include "tenant.registryLabels" . | nindent 4 }}
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: openbao
+    kind: SecretStore
+  target:
+    name: zot-cleaner
+    creationPolicy: Owner
+  data:
+    - secretKey: CLEANER_PASSWORD
+      remoteRef:
+        key: {{ printf "%s/zot" $ns | quote }}
+        property: cleanerPassword
+---
+# zot rejects unknown keys. No retention policy: only the cleaner deletes.
+# gcDelay protects the blobs of a push in progress.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: zot-config
+  namespace: {{ $ns | quote }}
+  labels:
+    {{- include "tenant.registryLabels" . | nindent 4 }}
+data:
+  config.json: |
+    {
+      "distSpecVersion": "1.1.1",
+      "storage": {"rootDirectory": "/var/lib/registry", "dedupe": true, "gc": true, "gcDelay": "1h", "gcInterval": "10m"},
+      "http": {
+        "address": "0.0.0.0", "port": "5000", "realm": "zot",
+        "auth": {"htpasswd": {"path": "/etc/zot-auth/htpasswd"}},
+        "accessControl": {"repositories": {"**": {"policies": [
+          {"users": [{{ printf "%s-push" .Values.tenant | quote }}], "actions": ["read", "create", "update", "delete"]},
+          {"users": [{{ printf "%s-pull" .Values.tenant | quote }}], "actions": ["read"]},
+          {"users": ["cleaner"], "actions": ["read", "delete"]}
+        ]}}}
+      },
+      "log": {"level": "info"}
+    }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: zot-cleaner
+  namespace: {{ $ns | quote }}
+  labels:
+    {{- include "tenant.registryLabels" . | nindent 4 }}
+data:
+  cleaner.py: |
+    {{- .Files.Get "files/registry-cleaner.py" | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: zot
+  namespace: {{ $ns | quote }}
+  labels:
+    {{- include "tenant.registryLabels" . | nindent 4 }}
+spec:
+  replicas: 1
+  # One writer on a ReadWriteOnce local volume.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: zot
+  template:
+    metadata:
+      labels:
+        app: zot
+      annotations:
+        # Restart on a config or cleaner change.
+        checksum/config: {{ printf "%s%s" (.Files.Get "files/registry-cleaner.py") .Values.registry.cleanerThreshold | sha256sum | quote }}
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: {{ .Values.registry.node | quote }}
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: zot
+          # linux/amd64 digest of v2.1.23 (2026-12-01); entrypoint
+          # /usr/local/bin/zot-linux-amd64-minimal.
+          image: ghcr.io/project-zot/zot-minimal:v2.1.23@sha256:59cb5740832970818903c5ce104425762664c7880835ee566506aad397cd3458
+          args: ["serve", "/etc/zot-config/config.json"]
+          ports:
+            - name: http
+              containerPort: 5000
+          # /v2/ needs a login; these three do not.
+          startupProbe:
+            httpGet:
+              path: /startupz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /livez
+              port: http
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/registry
+            - name: config
+              mountPath: /etc/zot-config
+            # A whole directory, not a subPath, so zot's htpasswd reload sees updates.
+            - name: htpasswd
+              mountPath: /etc/zot-auth
+        - name: cleaner
+          image: docker.io/library/python:3.13-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
+          command: ["python3", "/opt/cleaner/cleaner.py"]
+          env:
+            - name: REGISTRY_ROOT
+              value: /var/lib/registry
+            - name: REGISTRY_URL
+              value: http://127.0.0.1:5000
+            - name: CLEANER_USER
+              value: cleaner
+            - name: CLEANER_THRESHOLD
+              value: {{ .Values.registry.cleanerThreshold | quote }}
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+            - name: PYTHONUNBUFFERED
+              value: "1"
+            - name: CLEANER_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: zot-cleaner
+                  key: CLEANER_PASSWORD
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/registry
+              readOnly: true
+            - name: cleaner
+              mountPath: /opt/cleaner
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: zot
+        - name: config
+          configMap:
+            name: zot-config
+        - name: htpasswd
+          secret:
+            secretName: zot-htpasswd
+        - name: cleaner
+          configMap:
+            name: zot-cleaner
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: zot
+  namespace: {{ $ns | quote }}
+  labels:
+    {{- include "tenant.registryLabels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    app: zot
+  ports:
+    - name: http
+      port: 5000
+      targetPort: http
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: registry-default-deny
+  namespace: {{ $ns | quote }}
+  labels:
+    {{- include "tenant.registryLabels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# Only the edge reaches zot, from the same sources as a tenant pod
+# (edge.sources in values.yaml). No egress: the cleaner talks to 127.0.0.1.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: registry-allow-edge
+  namespace: {{ $ns | quote }}
+  labels:
+    {{- include "tenant.registryLabels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        {{- range .Values.edge.sources }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+        {{- range .Values.edge.sourcesIPv6 }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.edge.namespace | quote }}
+          podSelector: {}
+      ports:
+        - port: 5000
+          protocol: TCP
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: {{ $ns | quote }}
+  namespace: {{ .Values.edge.namespace | quote }}
+  labels:
+    {{- include "tenant.registryLabels" . | nindent 4 }}
+spec:
+  gatewayClassName: {{ .Values.edge.gatewayClass | quote }}
+  listeners:
+    - name: registry-https
+      hostname: {{ $host | quote }}
+      port: {{ .Values.edge.httpsPort }}
+      protocol: HTTPS
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: {{ printf "t-%s-wildcard-tls" .Values.tenant | quote }}
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values:
+                  - {{ $ns | quote }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: zot
+  namespace: {{ $ns | quote }}
+  labels:
+    {{- include "tenant.registryLabels" . | nindent 4 }}
+spec:
+  parentRefs:
+    - name: {{ $ns | quote }}
+      namespace: {{ .Values.edge.namespace | quote }}
+      sectionName: registry-https
+  hostnames:
+    - {{ $host | quote }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: zot
+          port: 5000
+{{- end }}

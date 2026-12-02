@@ -39,6 +39,14 @@ true, so refuse it rather than silently ignoring it.
 {{- if and .Values.bandwidth (not (regexMatch "^[1-9][0-9]*[KMG]$" .Values.bandwidth)) -}}
 {{- fail (printf "tenant: bandwidth %q must look like 250M (a positive integer with K, M or G)" .Values.bandwidth) -}}
 {{- end -}}
+{{- if .Values.registry.enabled -}}
+{{- if not .Values.wildcardTLS -}}
+{{- fail "tenant: registry.enabled needs wildcardTLS: true; the registry is served with the tenant's wildcard certificate" -}}
+{{- end -}}
+{{- if not .Values.registry.node -}}
+{{- fail "tenant: registry.node: set the node that holds /var/lib/tenant-registry/<tenant>" -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 
 {{- /* Pocket ID group that owns the tenant (no oidc: prefix). */ -}}
@@ -85,4 +93,13 @@ app.kubernetes.io/part-of: 2143-platform
 {{- $h := lower . -}}
 {{- $h = regexReplaceAll "[^a-z0-9]+" $h "-" -}}
 {{- trimSuffix "-" (trimPrefix "-" $h) -}}
+{{- end -}}
+
+{{- /* Labels of the platform-run registry (templates/registry.yaml). Never
+   tenant.labels: no tenant policy may apply to the registry. */ -}}
+{{- define "tenant.registryLabels" -}}
+app.kubernetes.io/name: registry
+app.kubernetes.io/managed-by: cloud-argo
+app.kubernetes.io/part-of: {{ printf "tenant-%s" .Values.tenant | quote }}
+2143.me/registry-tenant: {{ .Values.tenant | quote }}
 {{- end -}}

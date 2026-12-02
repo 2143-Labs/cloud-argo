@@ -208,3 +208,37 @@ spec:
                     # The ServiceAccount in the SecretStore's own namespace.
                     serviceAccountRef:
                       name: eso
+        {{- if .Values.registry.enabled }}
+        {{- $host := printf "registry.%s.%s" .Values.tenant .Values.domain }}
+        # Pull credentials for the tenant's registry (templates/registry.yaml),
+        # from kv/registry in the tenant's OpenBao namespace. The inner
+        # template is ESO's, so Helm prints it literally.
+        - apiVersion: external-secrets.io/v1
+          kind: ExternalSecret
+          metadata:
+            name: registry-pull
+            labels:
+              {{- include "tenant.labels" . | nindent 14 }}
+          spec:
+            refreshInterval: 1h
+            secretStoreRef:
+              name: openbao
+              kind: SecretStore
+            target:
+              name: registry-pull
+              creationPolicy: Owner
+              template:
+                type: kubernetes.io/dockerconfigjson
+                engineVersion: v2
+                data:
+                  .dockerconfigjson: '{"auths":{"{{ $host }}":{"auth":"{{ `{{ printf "%s:%s" .user .password | b64enc }}` }}"}}}'
+            data:
+              - secretKey: user
+                remoteRef:
+                  key: registry
+                  property: pullUser
+              - secretKey: password
+                remoteRef:
+                  key: registry
+                  property: pullPassword
+        {{- end }}
