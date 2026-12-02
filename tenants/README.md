@@ -32,6 +32,7 @@ not rename it to .yaml.
 |`wildcardTLS`|no|Serve `*.<tenant>.cloud.2143.me` with a DNS-01 wildcard certificate. On by default; the home reconciler makes the two deSEC changes it needs.|
 |`domain`|no|Default `cloud.2143.me`.|
 |`registry`|no|A private container registry run by the platform at `registry.<tenant>.<domain>`: `enabled`, `node`, `size` (default 5Gi) and `cleanerThreshold` (default 0.80). Needs `wildcardTLS` and a fixed-size volume on `node` from dotfiles-platform (`custom.platform.registryTenants`). Credentials are generated automatically into OpenBao (`kv/registry` for the tenant). The tenant makes its own pull Secret with an ExternalSecret; see docs/tenancy.md.|
+|`gitDeploy`|no|Argo CD Application `root` in `t-<tenant>-argo` that deploys `deploy/` of the tenant's first repository (recursive) and may create the tenant's namespaces declared there: `enabled` (default false), `path` (default `deploy`), `revision` (default `main`). See docs/tenancy.md.|
 |`openbao`|no|Defaults point at `openbao-active.openbao.svc:8200`, KV mount `kv`, auth mount `kubernetes`, role `eso`, CA ConfigMap `openbao-ca`.|
 |`edge`|no|Gateway namespace, class, port, issuers, and the edge node source addresses for the ingress policy. Do not change without reading the comments in `charts/tenant/values.yaml`.|
 

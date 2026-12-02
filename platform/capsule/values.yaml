@@ -49,12 +49,16 @@ manager:
 webhooks:
   hooks:
     namespaces:
-      # Only tenant requesters go through Capsule's namespace webhook. If
-      # Capsule is down, only tenant namespace operations fail, not every
-      # namespace write in the cluster (platform apps, CreateNamespace=true).
+      # Only tenant requesters go through Capsule's namespace webhook: tenant
+      # users (oidc:tenant-*) and each tenant's Argo deployer ServiceAccount,
+      # which creates namespaces declared in git (charts/tenant gitDeploy). The
+      # deployer must be matched, or its namespace writes would skip Capsule's
+      # prefix and ownership checks. If Capsule is down, only tenant namespace
+      # operations fail, not every namespace write in the cluster (platform
+      # apps, CreateNamespace=true).
       matchConditions:
         - name: tenant-requests-only
-          expression: "request.userInfo.groups.exists(g, g.startsWith('oidc:tenant-'))"
+          expression: "request.userInfo.groups.exists(g, g.startsWith('oidc:tenant-')) || request.userInfo.username.matches('^system:serviceaccount:t-[a-z0-9]+-argo:deployer$')"
 
 # capsule-proxy lets tenants run `kubectl get ns` and see only their own
 # namespaces. NodePort 30901 is reachable only from the tailnet: the k3s flag

@@ -2,10 +2,12 @@
 # namespace object. The platform labels on it are what every tenant policy
 # keys on (2143.me/tenant), what pod security enforces
 # (pod-security.kubernetes.io/*) and what Capsule tracks ownership by
-# (capsule.clastix.io/*). A tenant may not add, change or remove any of them.
+# (capsule.clastix.io/*). A tenant may not add, change or remove any of them,
+# nor the 2143.me/ and capsule.clastix.io/ annotations.
 #
-# Only requests from tenant users are matched; platform admins and
-# controllers are unaffected.
+# Only requests from tenant users and from each tenant's Argo deployer
+# ServiceAccount (namespaces declared in git, charts/tenant gitDeploy) are
+# matched; platform admins and controllers are unaffected.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -20,10 +22,12 @@ spec:
         resources: ["namespaces"]
   matchConditions:
     - name: tenant-requests-only
-      expression: "request.userInfo.groups.exists(g, g.startsWith('oidc:tenant-'))"
+      expression: "request.userInfo.groups.exists(g, g.startsWith('oidc:tenant-')) || request.userInfo.username.matches('^system:serviceaccount:t-[a-z0-9]+-argo:deployer$')"
   variables:
     - name: p
       expression: "['2143.me/', 'pod-security.kubernetes.io/', 'capsule.clastix.io/']"
+    - name: a
+      expression: "['2143.me/', 'capsule.clastix.io/']"
   validations:
     - expression: >-
         object.metadata.?labels.orValue({}).all(k,
@@ -37,6 +41,17 @@ spec:
         tenants may not add, change or remove 2143.me/,
         pod-security.kubernetes.io/ or capsule.clastix.io/ labels on a
         namespace
+    - expression: >-
+        object.metadata.?annotations.orValue({}).all(k,
+        !variables.a.exists(x, k.startsWith(x)) ||
+        (k in oldObject.metadata.?annotations.orValue({}) &&
+        oldObject.metadata.annotations[k] == object.metadata.annotations[k])) &&
+        oldObject.metadata.?annotations.orValue({}).all(k,
+        !variables.a.exists(x, k.startsWith(x)) ||
+        k in object.metadata.?annotations.orValue({}))
+      message: >-
+        tenants may not add, change or remove 2143.me/ or capsule.clastix.io/
+        annotations on a namespace
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

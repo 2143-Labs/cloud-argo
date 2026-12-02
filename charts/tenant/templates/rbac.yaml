@@ -6,7 +6,9 @@ to the tenant group in every namespace the tenant creates (tenant.yaml).
 
 Applications in t-<tenant>-argo are created by the tenant, but the policies
 that govern them (project destinations, source repos, gVisor, network policy)
-are cluster-owned, so the tenant gets Applications and nothing else.
+are cluster-owned, so the tenant gets Applications and nothing else. With
+gitDeploy.enabled the deployer gets the same Role, so Applications can be
+declared in git and applied by `root` (templates/gitdeploy.yaml).
 
 Argo syncs the tenant's Applications as the deployer ServiceAccount below, not
 as its own cluster-admin controller (AppProject destinationServiceAccounts).
@@ -53,3 +55,8 @@ subjects:
   - apiGroup: rbac.authorization.k8s.io
     kind: Group
     name: {{ printf "oidc:%s" (include "tenant.group" .) | quote }}
+  {{- if .Values.gitDeploy.enabled }}
+  - kind: ServiceAccount
+    name: deployer
+    namespace: {{ include "tenant.argoNamespace" . }}
+  {{- end }}
