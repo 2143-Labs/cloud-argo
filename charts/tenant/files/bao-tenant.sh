@@ -10,13 +10,15 @@
 # BAO_TOKEN, BAO_OIDC_CLIENT_ID and BAO_OIDC_CLIENT_SECRET may be supplied as
 # environment variables to skip the prompts.
 #
-# The tenant chart runs this script as the PostSync Job bao-tenant-<tenant>
+# The tenant chart runs this script as the Sync hook Job bao-tenant-<tenant>
 # (charts/tenant/templates/openbao-job.yaml), which sets:
 #   BAO_K8S_ROLE=tenant-provisioner  log in with the pod's ServiceAccount token
 #                                    through the root kubernetes auth role
 #   BAO_OIDC_SECRET_FROM_KV=1        read the cloud-openbao client secret from
 #                                    platform/openbao/tenant-oidc (key
 #                                    clientSecret), stored by bao-bootstrap.sh
+#   REGISTRY_HOST=registry.<t>.<d>   only with registry.enabled: create the
+#                                    registry credentials (see the end)
 #
 # An optional second argument names the Pocket ID group whose members get the
 # tenant's OIDC role; it must match `oidcGroup` in tenants/<tenant>.yaml and
@@ -33,7 +35,8 @@
 #     whose policy `tenant-admin` reads and writes `kv/` and nothing else:
 #     the auth mounts, roles and policies stay owner-only
 #
-# It is idempotent: re-running rewrites the same objects.
+# It is idempotent: re-running rewrites the same objects. The one exception is
+# the registry credentials, which are created once and never overwritten.
 set -euo pipefail
 
 if [ $# -lt 1 ] || [ -z "${1:-}" ]; then
@@ -256,6 +259,41 @@ bao write auth/oidc/role/tenant - >/dev/null <<ROLE
 }
 ROLE
 say "auth oidc/role/tenant: written (group ${GROUP} -> tenant-admin)"
+
+# --- Registry credentials (REGISTRY_HOST set: registry.enabled) -------------
+# Created once, never overwritten: `-cas=0` only writes a key that has no
+# version yet, and the provisioner policy grants `create` without `update` on
+# these paths. platform/registry-<tenant>/zot holds the push, pull and cleaner
+# passwords (the registry's ExternalSecrets render zot's htpasswd from them);
+# the tenant's kv/registry gets the host and the push and pull users. To
+# rotate, the owner deletes both keys' metadata and syncs (docs/tenancy.md).
+# Values travel in JSON on stdin, never in argv.
+if [ -n "${REGISTRY_HOST:-}" ]; then
+  unset BAO_NAMESPACE
+  reg="registry-${TENANT}/zot"
+  rand() { head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
+
+  if bao kv metadata get -mount=platform "$reg" >/dev/null 2>&1; then
+    say "platform/${reg}: present"
+  else
+    printf '{"pushPassword":"%s","pullPassword":"%s","cleanerPassword":"%s"}' \
+      "$(rand)" "$(rand)" "$(rand)" |
+      bao kv put -mount=platform -cas=0 "$reg" - >/dev/null
+    say "platform/${reg}: generated"
+  fi
+
+  if bao kv metadata get -namespace="$BAO_NS" -mount=kv registry >/dev/null 2>&1; then
+    say "kv/registry in ${BAO_NS}: present"
+  else
+    push="$(bao kv get -mount=platform -field=pushPassword "$reg")"
+    pull="$(bao kv get -mount=platform -field=pullPassword "$reg")"
+    printf '{"registry":"%s","pushUser":"%s-push","pushPassword":"%s","pullUser":"%s-pull","pullPassword":"%s"}' \
+      "$REGISTRY_HOST" "$TENANT" "$push" "$TENANT" "$pull" |
+      bao kv put -namespace="$BAO_NS" -mount=kv -cas=0 registry - >/dev/null
+    unset push pull
+    say "kv/registry in ${BAO_NS}: written from platform/${reg}"
+  fi
+fi
 
 say "Tenant ${TENANT} is configured in OpenBao namespace ${BAO_NS}."
 say "Members of Pocket ID group ${GROUP} sign in at https://bao.cloud.2143.me/ui/ (namespace ${BAO_NS}, method OIDC, role tenant)."

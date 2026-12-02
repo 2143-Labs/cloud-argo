@@ -18,8 +18,10 @@
 #   * kubernetes auth (in-cluster config) + one role per consumer namespace
 #   * KV v2 mount `platform/`
 #   * OIDC auth (Pocket ID) + role `default` for the platform-admins group
-#   * policies: platform-admin, eso-<namespace>, openbao-snapshot,
+#   * policies: platform-admin, eso-<namespace>, eso-registry, openbao-snapshot,
 #     tenant-provisioner
+#   * kubernetes role registry (ServiceAccount eso in any registry-* namespace,
+#     used by every tenant registry; see eso-registry below)
 #   * kubernetes role tenant-provisioner (ServiceAccount openbao/tenant-provisioner,
 #     used by each tenant's bao-tenant-<tenant> Job)
 #   * KV entry platform/openbao/tenant-oidc (key clientSecret): the cloud-openbao
@@ -69,9 +71,9 @@ if [ -z "${BAO_TOKEN:-}" ]; then
 fi
 
 # Consumer namespaces. Each name is both the Kubernetes namespace and (by
-# convention) the OpenBao kubernetes-auth role name. registry-<t> namespaces
-# come from tenant files with registry.enabled; add one per such tenant.
-NAMESPACES="cert-manager argocd headscale openbao cnpg-system registry-hamfie"
+# convention) the OpenBao kubernetes-auth role name. Tenant registry namespaces
+# (registry-<t>) are not listed: they share role `registry` below.
+NAMESPACES="cert-manager argocd headscale openbao cnpg-system"
 
 say() { printf '%s\n' "$*"; }
 
@@ -143,6 +145,32 @@ POLICY
 done
 say "policies eso-<namespace>: written (${NAMESPACES})"
 
+# eso-registry: the same rights for every registry-<tenant> namespace, through
+# one policy templated on the caller's ServiceAccount namespace (alias metadata
+# service_account_namespace, set by kubernetes auth logins), so each registry
+# reads platform/registry-<tenant>/* and nothing else. No per-tenant edits.
+acc="$(bao auth list | awk '$1 == "kubernetes/" {print $3}')"
+if [ -z "$acc" ]; then
+  echo "error: no accessor for auth kubernetes/" >&2
+  exit 1
+fi
+sa_ns="{{identity.entity.aliases.${acc}.metadata.service_account_namespace}}"
+bao policy write eso-registry - >/dev/null <<POLICY
+path "platform/data/${sa_ns}/*" {
+  capabilities = ["read"]
+}
+path "platform/metadata/${sa_ns}/*" {
+  capabilities = ["read", "list"]
+}
+path "sys/mounts" {
+  capabilities = ["read", "list"]
+}
+path "sys/mounts/*" {
+  capabilities = ["read", "list"]
+}
+POLICY
+say "policy eso-registry: written (templated on ${acc})"
+
 # openbao-snapshot: exactly what `bao operator raft snapshot save` calls.
 bao policy write openbao-snapshot - >/dev/null <<'POLICY'
 path "sys/storage/raft/snapshot" {
@@ -174,6 +202,12 @@ path "+/sys/policies/acl/eso-read" { capabilities = ["create", "update"] }
 path "+/sys/policies/acl/tenant-admin" { capabilities = ["create", "update"] }
 # The cloud-openbao client secret the tenant OIDC mounts need.
 path "platform/data/openbao/tenant-oidc" { capabilities = ["read"] }
+# Registry credentials (registry.enabled): create once, never overwrite.
+# `create` without `update` refuses any write to an existing key.
+path "platform/data/registry-*" { capabilities = ["create", "read"] }
+path "platform/metadata/registry-*" { capabilities = ["read"] }
+path "+/kv/data/registry" { capabilities = ["create"] }
+path "+/kv/metadata/registry" { capabilities = ["read"] }
 POLICY
 say "policy tenant-provisioner: written"
 
@@ -196,6 +230,15 @@ bao write auth/kubernetes/role/openbao-snapshot \
   policies=openbao-snapshot \
   ttl=1h >/dev/null
 say "kubernetes role openbao-snapshot: written"
+
+# Every tenant registry's ESO: ServiceAccount eso in any registry-* namespace
+# (glob), with the templated policy eso-registry.
+bao write auth/kubernetes/role/registry \
+  bound_service_account_names=eso \
+  bound_service_account_namespaces='registry-*' \
+  policies=eso-registry \
+  ttl=1h >/dev/null
+say "kubernetes role registry: written (SA eso in registry-*)"
 
 # Each tenant's bao-tenant-<tenant> Job (charts/tenant/templates/openbao-job.yaml)
 # runs as ServiceAccount openbao/tenant-provisioner.

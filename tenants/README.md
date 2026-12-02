@@ -31,7 +31,7 @@ not rename it to .yaml.
 |`hostnames`|no|Reviewed public names, each with its own HTTP-01 certificate. Names under `cloud.2143.me` resolve through the platform wildcard record (docs/tenancy.md). With an empty list and `wildcardTLS: false` no Gateway is created - a tenant with no ingress is valid.|
 |`wildcardTLS`|no|Serve `*.<tenant>.cloud.2143.me` with a DNS-01 wildcard certificate. On by default; the home reconciler makes the two deSEC changes it needs.|
 |`domain`|no|Default `cloud.2143.me`.|
-|`registry`|no|A private container registry run by the platform at `registry.<tenant>.<domain>`: `enabled`, `node`, `size` (default 5Gi) and `cleanerThreshold` (default 0.80). Needs `wildcardTLS` and a fixed-size volume on `node` from dotfiles-platform (`custom.platform.registryTenants`). The tenant makes its own pull Secret with an ExternalSecret; see docs/tenancy.md.|
+|`registry`|no|A private container registry run by the platform at `registry.<tenant>.<domain>`: `enabled`, `node`, `size` (default 5Gi) and `cleanerThreshold` (default 0.80). Needs `wildcardTLS` and a fixed-size volume on `node` from dotfiles-platform (`custom.platform.registryTenants`). Credentials are generated automatically into OpenBao (`kv/registry` for the tenant). The tenant makes its own pull Secret with an ExternalSecret; see docs/tenancy.md.|
 |`openbao`|no|Defaults point at `openbao-active.openbao.svc:8200`, KV mount `kv`, auth mount `kubernetes`, role `eso`, CA ConfigMap `openbao-ca`.|
 |`edge`|no|Gateway namespace, class, port, issuers, and the edge node source addresses for the ingress policy. Do not change without reading the comments in `charts/tenant/values.yaml`.|
 

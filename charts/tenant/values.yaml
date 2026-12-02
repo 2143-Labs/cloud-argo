@@ -109,6 +109,8 @@ wildcardTLS: true
 # image on `node` (dotfiles-platform custom.platform.registryTenants);
 # `size` must equal that image. A cleaner deletes the oldest images once the
 # volume passes cleanerThreshold, keeping the newest image of each repository.
+# Credentials are automatic: the tenant's OpenBao Job creates them once
+# (platform/registry-<tenant>/zot and the tenant's kv/registry).
 registry:
   enabled: false
   node: ""
@@ -190,7 +192,7 @@ openbao:
     AiBHZ57a/SJG04rU/28/lGkym3EidGYRn+FSV6otVov1jA==
     -----END CERTIFICATE-----
 
-  # The PostSync Job bao-tenant-<tenant> (templates/openbao-job.yaml) that
+  # The Sync hook Job bao-tenant-<tenant> (templates/openbao-job.yaml) that
   # creates and repairs the tenant's OpenBao namespace by running
   # files/bao-tenant.sh, logged in as this ServiceAccount through the root
   # kubernetes auth role of the same name (scripts/bao-bootstrap.sh).
