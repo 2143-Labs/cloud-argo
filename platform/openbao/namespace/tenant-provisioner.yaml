@@ -1,0 +1,9 @@
+# The identity each tenant's bao-tenant-<tenant> Job logs in to OpenBao as
+# (charts/tenant/templates/openbao-job.yaml). The OpenBao kubernetes role
+# tenant-provisioner (scripts/bao-bootstrap.sh) is bound to exactly this
+# ServiceAccount in this namespace, with policy tenant-provisioner.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: tenant-provisioner
+  namespace: openbao

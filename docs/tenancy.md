@@ -224,7 +224,7 @@ not ready. That is expected.
 2. From a machine with the `platform-admin` context:
 
    ```bash
-   kubectl --context platform-admin -n openbao cp scripts/bao-tenant.sh openbao-0:/tmp/bao-tenant.sh
+   kubectl --context platform-admin -n openbao cp charts/tenant/files/bao-tenant.sh openbao-0:/tmp/bao-tenant.sh
    kubectl --context platform-admin -n openbao exec -it openbao-0 -- \
      env BAO_ADDR=https://127.0.0.1:8200 BAO_CACERT=/openbao/tls/ca.crt \
      sh /tmp/bao-tenant.sh <t> tenant-<t>-admin
@@ -458,7 +458,7 @@ everything in them. That is the point of no return for data, so step 2 comes fir
 |ApplicationSet|`apps/tenants.yaml`|
 |Cluster policies and RuntimeClass|`platform/policy/`, applied by `apps/policy.yaml` (wave -6)|
 |Tailnet admission and ACL|`platform/headscale/configmap.yaml`|
-|OpenBao tenant script|`scripts/bao-tenant.sh`|
+|OpenBao tenant script|`charts/tenant/files/bao-tenant.sh`|
 |Isolation checks|`scripts/verify-tenant.sh`|
 |Canary workload|`examples/canary/`|
 
