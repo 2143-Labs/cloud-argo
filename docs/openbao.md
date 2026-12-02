@@ -228,6 +228,27 @@ Proven on this cluster (2026-11-29):
   `POST /ts2021` over HTTP/1.1, which an h2c backend cannot carry.
 - Static seal init with recovery shares, and auto-unseal after a pod restart.
 
+Proven on this cluster (2026-12-02):
+
+- GitHub Actions log in to a tenant namespace with their OIDC token: a workflow
+  on `main` read `kv/registry` through `POST /v1/t-hamfie/auth/github-actions/login`
+  and pushed to the tenant registry; the same workflow dispatched from another
+  branch was refused at the login (HTTP 400, `bound_subject` mismatch).
+- `tenant-admin`'s parameter constraints on `auth/github-actions/role/*` hold:
+  `scripts/test-bao-ci-acl.sh` passed all 19 cases against `t-canary`.
+- A token created into `t-<tenant>` from an OIDC login token inherits that
+  login's root-namespace identity entity and is refused everything in the
+  tenant namespace, including `auth/token/lookup-self`. Create such tokens with
+  `-orphan` (no entity). Reproduced on a local 2.6.2 dev server.
+
+Known gap:
+
+- Every tenant sync needs Pocket ID up. `bao-tenant.sh` rewrites
+  `auth/oidc/config` on each run, and OpenBao runs OIDC discovery against
+  `au.2143.me` on that write; on 2026-12-02 a home-cluster node event made
+  Pocket ID return 503 and all five `bao-tenant-<t>` Jobs failed for about ten
+  minutes (Argo's retry recovered them; workloads were unaffected).
+
 Still unverified:
 
 - Which namespaced OIDC callback URI a tenant login actually uses. The script
