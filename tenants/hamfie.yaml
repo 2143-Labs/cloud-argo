@@ -1,0 +1,3 @@
+# Tenant hamfie. Created by scripts/new-tenant.sh on 2026-12-02. Contract: tenants/README.md.
+tenant: hamfie
+size: small
