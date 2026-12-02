@@ -125,14 +125,14 @@ data:
       use_expiry_from_token: false
       # Fail fast rather than silently falling back to CLI-created users.
       only_start_if_oidc_is_available: true
-      # Who may join: platform admins and the members of each tenant's Pocket
-      # ID group. headscale has no wildcard group matching, so one line per
-      # tenant (added with the tenant, never per person); the ACL below is
-      # what limits what those devices can reach.
+      # Who may join: platform admins and every tenant member. headscale has no
+      # wildcard group matching, so tenants share the Pocket ID group
+      # tenant-members, which the home cloud-tenants reconciler keeps equal to
+      # the union of the tenant groups; onboarding changes nothing here. The
+      # ACL below is what limits what those devices can reach.
       allowed_groups:
         - platform-admins
-        - tenant-timestone-admin
-        - tenant-ewan-admin
+        - tenant-members
   # HuJSON policy (policy.mode: file above). Only explicit accepts exist:
   # headscale has no implicit self-access, so a group that is not named as a
   # `src` cannot open any connection.

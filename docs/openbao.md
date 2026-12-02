@@ -164,9 +164,18 @@ state; wipe their raft data after the restore point is confirmed).
 
 `charts/tenant/files/bao-tenant.sh <tenant> <group>` creates `t-<tenant>` with KV `kv/`,
 kubernetes auth (role `eso` bound to SA `eso` in `t-<tenant>-*`) and OIDC (role
-`tenant` bound to the Pocket ID group, `tenant-<tenant>-admin` by convention,
-policy `tenant-admin`). It is idempotent and prints the Pocket ID redirect URIs
-to register on `cloud-openbao`.
+`tenant` bound to the Pocket ID group, `tenant-<tenant>-admin` by default,
+policy `tenant-admin`). It is idempotent. The tenant chart runs it after every
+sync as the PostSync Job `openbao/bao-tenant-<tenant>`
+(`charts/tenant/templates/openbao-job.yaml`), logged in as ServiceAccount
+`openbao/tenant-provisioner` through the root kubernetes role of the same name.
+That role's policy, written by `scripts/bao-bootstrap.sh`, can create and read
+namespaces (no delete), write exactly the objects the script writes inside a
+first-level namespace (`+/...` paths), and read the cloud-openbao client secret
+at `platform/openbao/tenant-oidc`, which the bootstrap stores. The two
+`cloud-openbao` callback URLs registered in Pocket ID cover every tenant:
+`https://bao.cloud.2143.me/v1/t-*/auth/oidc/oidc/callback` and
+`https://bao.cloud.2143.me/ui/vault/auth/oidc/oidc/callback?namespace=t-*`.
 
 `tenant-admin` is an allow-list: read, write, list and delete on `kv/*`, and
 read on `sys/mounts`. Tenants cannot touch auth methods, roles, policies, mounts,
@@ -175,10 +184,9 @@ child namespaces or token creation, even inside their own namespace. With
 and collect OpenBao's ServiceAccount token on the next `eso` login. Re-running
 the script rewrites the policy, which is how a namespace created before this
 change is fixed. The tenant chart's
-SecretStores use `provider.namespace: t-<tenant>`, `path: kv`, `role: eso`. The
-full run, including where the token comes from, is onboarding step 5 in
-`docs/tenancy.md`; removal is `bao namespace delete t-<tenant>` (offboarding
-step 5).
+SecretStores use `provider.namespace: t-<tenant>`, `path: kv`, `role: eso`. Onboarding
+is in `docs/tenancy.md`; removal is `bao namespace delete t-<tenant>`
+(offboarding step 5), because the provisioner cannot delete.
 
 ## Assumptions, and what has since been proven
 

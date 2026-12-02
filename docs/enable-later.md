@@ -500,8 +500,9 @@ in `platform/headscale/configmap.yaml` and the OpenBao CA in
    also fills `extra_records` (both `kube.cloud.2143.me` A values) and adds
    `tag:kube-api` to them.
 
-4. Tenant admission is part of onboarding (docs/tenancy.md, step 4): the
-   tenant's group goes into `oidc.allowed_groups` with a config-revision bump.
+4. Tenant admission needs no change here: `oidc.allowed_groups` names the
+   shared Pocket ID group `tenant-members`, which the home cloud-tenants
+   reconciler keeps equal to the union of the tenant groups.
    The ACL lets every personal device reach `tag:kube-api` on 6443 and 30901,
    so members need no per-person change.
 

@@ -9,15 +9,23 @@
 # one tenant's t-<tenant>- prefix can never be a prefix of another's.
 tenant: ""
 
-# Required. Pocket ID group that owns the tenant, e.g. tenant-alice. This is
-# the raw group name from the OIDC groups claim; the chart adds the "oidc:"
-# prefix that the kube-apiserver applies when it renders Kubernetes RBAC
-# subjects, and leaves it off for Argo CD's own RBAC, which sees the claim.
+# Pocket ID group that owns the tenant; defaults to tenant-<tenant>-admin,
+# which the home cloud-tenants reconciler creates. This is the raw group name
+# from the OIDC groups claim; the chart adds the "oidc:" prefix that the
+# kube-apiserver applies when it renders Kubernetes RBAC subjects, and leaves it
+# off for Argo CD's own RBAC, which sees the claim. Never tenant-members: that
+# group is every tenant's members.
 oidcGroup: ""
 
-# Git repositories the tenant's Argo Applications may deploy from. Exact URLs
-# only - an AppProject sourceRepos entry is not a glob.
+# Git repositories the tenant's Argo Applications may deploy from. Defaults to
+# https://github.com/2143-Labs/tenant-<tenant>.git, which the home reconciler
+# creates from 2143-Labs/tenant-template; set it only to use other
+# repositories.
 repos: []
+
+# The friend's GitHub username. The home reconciler gives it push on the
+# tenant repository; the chart only validates its shape.
+github: ""
 
 # Hard cap on tenant-created namespaces. The tenant creates and deletes its
 # own workload namespaces (kubectl create ns t-<tenant>-<name>); Capsule
@@ -25,39 +33,41 @@ repos: []
 # not count.
 maxNamespaces: 5
 
-# Tenant-wide totals across all of the tenant's namespaces, enforced by
-# Capsule at admission (templates/tenant.yaml). Values are strings, as the API
-# requires. limitsCpu/limitsMemory cap the sum of container limits, which is
-# what stops a tenant from declaring a 1-core request with a 64-core limit.
-quota:
-  cpu: "2"
-  memory: 4Gi
-  limitsCpu: "4"
-  limitsMemory: 8Gi
-  storage: 20Gi
-  pvcs: "4"
-  pods: "30"
-  services: "10"
-  deployments: "20"
-  statefulsets: "5"
-  jobs: "20"
-  cronjobs: "5"
-  configmaps: "50"
-  secrets: "50"
+# Size of the tenant. Picks one column of `sizes` below for the quota and the
+# LimitRange; `quota` and `limitRange` override single keys on top of it.
+size: small
 
-# LimitRange defaults and per-container ceiling. PSA restricted requires every
-# container to set requests and limits; these keep a manifest without them
-# admissible while staying under the quota above.
-limitRange:
-  default:
-    cpu: 500m
-    memory: 512Mi
-  defaultRequest:
-    cpu: 100m
-    memory: 128Mi
-  max:
-    cpu: "2"
-    memory: 2Gi
+# Tenant-wide totals across all of the tenant's namespaces, enforced by
+# Capsule at admission (templates/tenant.yaml), and the LimitRange defaults and
+# per-container ceiling (PSA restricted requires every container to set
+# requests and limits; these keep a manifest without them admissible while
+# staying under the quota). Values are strings, as the API requires.
+# limitsCpu/limitsMemory cap the sum of container limits, which is what stops a
+# tenant from declaring a 1-core request with a 64-core limit.
+sizes:
+  small:
+    quota: {cpu: "1", memory: 2Gi, limitsCpu: "3", limitsMemory: 3Gi, storage: 10Gi, pvcs: "4", pods: "15", services: "10", deployments: "15", statefulsets: "5", jobs: "15", cronjobs: "5", configmaps: "40", secrets: "40"}
+    limitRange:
+      default: {cpu: 250m, memory: 256Mi}
+      defaultRequest: {cpu: 50m, memory: 64Mi}
+      max: {cpu: "2", memory: 2Gi}
+  medium:
+    quota: {cpu: "2", memory: 4Gi, limitsCpu: "4", limitsMemory: 8Gi, storage: 20Gi, pvcs: "4", pods: "30", services: "10", deployments: "20", statefulsets: "5", jobs: "20", cronjobs: "5", configmaps: "50", secrets: "50"}
+    limitRange:
+      default: {cpu: 500m, memory: 512Mi}
+      defaultRequest: {cpu: 100m, memory: 128Mi}
+      max: {cpu: "2", memory: 2Gi}
+  large:
+    quota: {cpu: "6", memory: 8Gi, limitsCpu: "8", limitsMemory: 12Gi, storage: 20Gi, pvcs: "6", pods: "40", services: "20", deployments: "20", statefulsets: "10", jobs: "20", cronjobs: "10", configmaps: "50", secrets: "50"}
+    limitRange:
+      default: {cpu: 500m, memory: 512Mi}
+      defaultRequest: {cpu: 100m, memory: 128Mi}
+      # plat-bos has 4 allocatable CPUs, so no container can use more than that.
+      max: {cpu: "4", memory: 8Gi}
+
+# Per-key overrides on top of the size, e.g. quota: {pods: "20"}.
+quota: {}
+limitRange: {}
 
 # Informational. gVisor is applied to every pod in a namespace labelled
 # 2143.me/tenant by the cluster-wide MutatingAdmissionPolicy in
@@ -86,11 +96,12 @@ bandwidth: ""
 hostnames: []
 
 # Serve *.<tenant>.<domain>. A wildcard certificate needs DNS-01 and two deSEC
-# changes per tenant (docs/tenancy.md, Day-2 "Wildcard"), so this is off by
-# default. Turning it on switches the
-# Gateway's cert-manager issuer annotation to letsencrypt-dns01 for all of the
-# tenant's listeners.
-wildcardTLS: false
+# changes per tenant (the *.<tenant>.cloud A record and a TXT policy for
+# _acme-challenge.<tenant>.cloud on the cert-manager token); the home
+# cloud-tenants reconciler makes both. Turning it on switches the Gateway's
+# cert-manager issuer annotation to letsencrypt-dns01 for all of the tenant's
+# listeners.
+wildcardTLS: true
 
 # Base domain for the wildcard listener.
 domain: cloud.2143.me
@@ -166,6 +177,18 @@ openbao:
     KoZIzj0EAwIDSAAwRQIhAKxWCG7q0HcpDPZbXF4QgGkt25UCuJtjxTwxEvHS7Amt
     AiBHZ57a/SJG04rU/28/lGkym3EidGYRn+FSV6otVov1jA==
     -----END CERTIFICATE-----
+
+  # The PostSync Job bao-tenant-<tenant> (templates/openbao-job.yaml) that
+  # creates and repairs the tenant's OpenBao namespace by running
+  # files/bao-tenant.sh, logged in as this ServiceAccount through the root
+  # kubernetes auth role of the same name (scripts/bao-bootstrap.sh).
+  provisioner:
+    image: quay.io/openbao/openbao:2.6.2   # keep equal to platform/openbao/values.yaml
+    namespace: openbao
+    serviceAccount: tenant-provisioner
+    role: tenant-provisioner
+    caSecret: openbao-ca
+    oidcClientId: 7ed0ae9d-184b-4f8d-9297-95bfd63bd744   # cloud-openbao, public
 
 argo:
   # Argo CD control-plane namespace and the AppProject generated Applications

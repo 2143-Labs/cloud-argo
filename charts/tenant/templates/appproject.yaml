@@ -38,9 +38,9 @@ metadata:
   finalizers:
     - resources-finalizer.argocd.argoproj.io
 spec:
-  description: {{ printf "Tenant %s: %s" .Values.tenant .Values.oidcGroup | quote }}
+  description: {{ printf "Tenant %s: %s" .Values.tenant (include "tenant.group" .) | quote }}
   sourceRepos:
-    {{- range .Values.repos }}
+    {{- range (include "tenant.repos" . | fromYamlArray) }}
     - {{ . | quote }}
     {{- end }}
   destinations:
@@ -74,4 +74,4 @@ spec:
       groups:
         # Argo CD's own RBAC sees the OIDC groups claim verbatim; only the
         # kube-apiserver adds the oidc: prefix (see rbac.yaml).
-        - {{ .Values.oidcGroup | quote }}
+        - {{ include "tenant.group" . | quote }}

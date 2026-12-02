@@ -1,0 +1,111 @@
+{{- include "tenant.validate" . -}}
+{{- /*
+The tenant's OpenBao namespace t-<tenant>: created and repaired by running
+files/bao-tenant.sh after every sync of the tenant's Application (PostSync
+hook). The script is idempotent: a rerun rewrites the same mounts, roles and
+policies. It logs in as ServiceAccount openbao/tenant-provisioner through the
+root kubernetes auth role of the same name, whose policy allows exactly what the
+script writes and no deletes (scripts/bao-bootstrap.sh), and reads the
+cloud-openbao client secret from platform/openbao/tenant-oidc.
+
+A failed Job fails the sync; apps/tenants.yaml retries it with backoff.
+*/ -}}
+{{- $p := .Values.openbao.provisioner }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ printf "bao-tenant-%s" .Values.tenant | quote }}
+  namespace: {{ $p.namespace | quote }}
+  labels:
+    {{- include "tenant.labels" . | nindent 4 }}
+data:
+  bao-tenant.sh: |
+{{ .Files.Get "files/bao-tenant.sh" | indent 4 }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ printf "bao-tenant-%s" .Values.tenant | quote }}
+  namespace: {{ $p.namespace | quote }}
+  labels:
+    {{- include "tenant.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 300
+  template:
+    metadata:
+      labels:
+        {{- include "tenant.labels" . | nindent 8 }}
+    spec:
+      restartPolicy: OnFailure
+      serviceAccountName: {{ $p.serviceAccount | quote }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: bao-tenant
+          image: {{ $p.image | quote }}
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - /scripts/bao-tenant.sh
+            - {{ .Values.tenant | quote }}
+            - {{ include "tenant.group" . | quote }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: BAO_ADDR
+              value: {{ .Values.openbao.server | quote }}
+            # Validate the server cert against the platform CA; the SAN covers
+            # openbao-active.openbao.svc.
+            - name: BAO_CACERT
+              value: /openbao/tls/ca.crt
+            - name: BAO_K8S_ROLE
+              value: {{ $p.role | quote }}
+            - name: BAO_OIDC_CLIENT_ID
+              value: {{ $p.oidcClientId | quote }}
+            - name: BAO_OIDC_SECRET_FROM_KV
+              value: "1"
+            - name: HOME
+              value: /tmp
+          resources:
+            requests:
+              cpu: 20m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          volumeMounts:
+            - name: script
+              mountPath: /scripts
+              readOnly: true
+            - name: openbao-ca
+              mountPath: /openbao/tls
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: script
+          configMap:
+            name: {{ printf "bao-tenant-%s" .Values.tenant | quote }}
+        # ca.crt only: the Secret also holds the CA's private key, which must
+        # never reach this pod.
+        - name: openbao-ca
+          secret:
+            secretName: {{ $p.caSecret | quote }}
+            defaultMode: 0440
+            items:
+              - key: ca.crt
+                path: ca.crt
+        - name: tmp
+          emptyDir: {}

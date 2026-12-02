@@ -60,3 +60,11 @@ spec:
         syncOptions:
           - ServerSideApply=true
           - CreateNamespace=true
+        # A failed bao-tenant-<tenant> Job (charts/tenant/templates/openbao-job.yaml)
+        # fails the sync; retry it without a new commit.
+        retry:
+          limit: 5
+          backoff:
+            duration: 1m
+            factor: 2
+            maxDuration: 10m

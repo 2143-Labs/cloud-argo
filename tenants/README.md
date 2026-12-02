@@ -18,29 +18,31 @@ not rename it to .yaml.
 |Key|Required|Meaning|
 |---|---|---|
 |`tenant`|yes|Lowercase letters and digits only, at most 30 characters. Becomes the prefix of every namespace (`t-<tenant>-`); no hyphens, so no tenant's prefix is a prefix of another's.|
-|`oidcGroup`|yes|Pocket ID group, **without** the `oidc:` prefix. Convention: `tenant-<tenant>-admin` (e.g. `tenant-alice-admin`). Kubernetes subjects get the prefix added by the chart; Argo CD's RBAC uses it verbatim.|
-|`repos`|yes|Exact git URLs the tenant's Applications may deploy from. No globs.|
+|`size`|no|`small` (default), `medium` or `large`: picks the quota and LimitRange from `sizes` in `charts/tenant/values.yaml`.|
+|`oidcGroup`|no|Pocket ID group, **without** the `oidc:` prefix. Default `tenant-<tenant>-admin`, which the home reconciler creates. Never `tenant-members`. Kubernetes subjects get the prefix added by the chart; Argo CD's RBAC uses it verbatim.|
+|`repos`|no|Exact git URLs the tenant's Applications may deploy from. Default `https://github.com/2143-Labs/tenant-<tenant>.git`, which the home reconciler creates from `tenant-template`; set it only to use other repositories.|
+|`github`|no|The friend's GitHub username; the home reconciler invites it with push to the default repository.|
 |`maxNamespaces`|no|How many workload namespaces the tenant may create, 1 to 10. Default 5. `t-<tenant>-argo` does not count.|
-|`quota`|no|`cpu`, `memory`, `limitsCpu`, `limitsMemory`, `storage`, `pvcs`, `pods`, `services`, `deployments`, `statefulsets`, `jobs`, `cronjobs`, `configmaps`, `secrets`. All strings. Totals across all of the tenant's namespaces, not per namespace.|
-|`limitRange`|no|`default`, `defaultRequest` and `max` CPU/memory. Keep `max` below `quota.limitsCpu`/`limitsMemory`.|
+|`quota`|no|Per-key overrides on top of the size: `cpu`, `memory`, `limitsCpu`, `limitsMemory`, `storage`, `pvcs`, `pods`, `services`, `deployments`, `statefulsets`, `jobs`, `cronjobs`, `configmaps`, `secrets`. All strings. Totals across all of the tenant's namespaces, not per namespace.|
+|`limitRange`|no|Per-key overrides on top of the size: `default`, `defaultRequest` and `max` CPU/memory. Keep `max` below `quota.limitsCpu`/`limitsMemory`.|
 |`runtimeClass`|no|Must be `gvisor` (the default). Any other value fails the render.|
 |`homeAllowed`|no|Must be `false`. A `true` fails the render: the home node never runs tenant code.|
 |`bandwidth`|no|Per-pod cap in and out, e.g. `250M`. Empty (the default) means none. Enforced by `platform/policy/tenant-bandwidth.yaml`; it is per pod, not a tenant total.|
-|`hostnames`|no|Reviewed public names, each with its own HTTP-01 certificate. Names under `cloud.2143.me` resolve through the platform wildcard record (docs/tenancy.md, step 2). With an empty list and `wildcardTLS: false` no Gateway is created - a tenant with no ingress is valid.|
-|`wildcardTLS`|no|Serve `*.<tenant>.cloud.2143.me`. Needs DNS-01 and two deSEC changes first (docs/tenancy.md, onboarding step 3); off by default.|
+|`hostnames`|no|Reviewed public names, each with its own HTTP-01 certificate. Names under `cloud.2143.me` resolve through the platform wildcard record (docs/tenancy.md). With an empty list and `wildcardTLS: false` no Gateway is created - a tenant with no ingress is valid.|
+|`wildcardTLS`|no|Serve `*.<tenant>.cloud.2143.me` with a DNS-01 wildcard certificate. On by default; the home reconciler makes the two deSEC changes it needs.|
 |`domain`|no|Default `cloud.2143.me`.|
 |`openbao`|no|Defaults point at `openbao-active.openbao.svc:8200`, KV mount `kv`, auth mount `kubernetes`, role `eso`, CA ConfigMap `openbao-ca`.|
 |`edge`|no|Gateway namespace, class, port, issuers, and the edge node source addresses for the ingress policy. Do not change without reading the comments in `charts/tenant/values.yaml`.|
 
-`tenant`, `oidcGroup` and `repos` are required; everything else has a default in
-`charts/tenant/values.yaml`, which is the authoritative list.
+Only `tenant` is required; everything else has a default in
+`charts/tenant/values.yaml`, which is the authoritative list. A new tenant's
+file is usually three lines: `tenant`, `size`, `github`.
 
 ## Example: `tenants/canary.yaml`
 
 The test tenant used by `scripts/verify-tenant.sh` and the isolation proof. It
-predates the `tenant-<tenant>-admin` group convention; for a real friend, copy
-`timestone.yaml` (wildcard, no bandwidth cap) or `ewan.yaml` (wildcard, 250M per
-pod) instead.
+predates sizes and the `tenant-<tenant>-admin` group convention and spells
+everything out; for a real friend, run `scripts/new-tenant.sh` instead.
 
 ```yaml
 tenant: canary
@@ -84,19 +86,17 @@ wildcardTLS: false
 
 The procedures are in `docs/tenancy.md`. In short:
 
-1. The owner creates the Pocket ID group `tenant-<name>-admin`, adds the friend,
-   and registers the OpenBao redirect URI. The owner also creates
-   `2143-Labs/tenant-<name>`.
-2. For `wildcardTLS`: add the deSEC token policy and the `*.<name>.cloud` record.
-3. One PR: `tenants/<name>.yaml`, the group's `users` line in
-   `platform/capsule/values.yaml`, plus the group in headscale's
-   `allowed_groups` and a `config-revision` bump.
-4. The owner runs `charts/tenant/files/bao-tenant.sh <name> tenant-<name>-admin` inside
-   `openbao-0`.
-5. `scripts/verify-tenant.sh <name> --group tenant-<name>-admin`: every check
-   must pass. It creates and deletes its own throwaway namespaces.
-6. Members need nothing in git: being in the Pocket ID group is enough. They
-   join the tailnet and use the shared `docs/kubeconfig.yaml`.
+1. `scripts/new-tenant.sh <name> --size small --github <user>` writes this
+   file and merges it.
+2. The cloud cluster creates the Tenant, the AppProject, the Gateway and (Job
+   `openbao/bao-tenant-<name>`) the OpenBao namespace. The home `cloud-tenants`
+   reconciler creates the Pocket ID group, the deSEC changes and the repository
+   within five minutes.
+3. The owner adds people to `tenant-<name>-admin` in Pocket ID. Members need
+   nothing in git: they join the tailnet and use the shared
+   `docs/kubeconfig.yaml`.
+4. `scripts/verify-tenant.sh <name>`: every check must pass. It creates and
+   deletes its own throwaway namespaces.
 
 Removing this file does **not** remove the tenant (the ApplicationSet is
 `create-update`). Offboarding is the ordered procedure in `docs/tenancy.md`.
