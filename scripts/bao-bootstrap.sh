@@ -214,6 +214,11 @@ path "platform/data/registry-*" { capabilities = ["create", "read"] }
 path "platform/metadata/registry-*" { capabilities = ["read"] }
 path "+/kv/data/registry" { capabilities = ["create"] }
 path "+/kv/metadata/registry" { capabilities = ["read"] }
+# Example keys kv/demo and kv/ci/demo: created once, the same way.
+path "+/kv/data/demo" { capabilities = ["create"] }
+path "+/kv/metadata/demo" { capabilities = ["read"] }
+path "+/kv/data/ci/demo" { capabilities = ["create"] }
+path "+/kv/metadata/ci/demo" { capabilities = ["read"] }
 POLICY
 say "policy tenant-provisioner: written"
 

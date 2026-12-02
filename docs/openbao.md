@@ -172,7 +172,8 @@ of every sync as the Sync hook Job `openbao/bao-tenant-<tenant>` (wave -1)
 That role's policy, written by `scripts/bao-bootstrap.sh`, can create and read
 namespaces (no delete), write exactly the objects the script writes inside a
 first-level namespace (`+/...` paths), and read the cloud-openbao client secret
-at `platform/openbao/tenant-oidc`, which the bootstrap stores. With `registry.enabled` it
+at `platform/openbao/tenant-oidc`, which the bootstrap stores. It also creates the
+example keys `kv/demo` and `kv/ci/demo` once (create without update). With `registry.enabled` it
 also creates the registry credentials once (`platform/registry-<tenant>/zot`
 and the tenant's `kv/registry`; create without update, so never overwritten).
 Every registry namespace reads its own `platform/registry-<tenant>/*` through
