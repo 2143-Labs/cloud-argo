@@ -1,3 +1,5 @@
 # Tenant hamfie. Created by scripts/new-tenant.sh on 2026-12-02. Contract: tenants/README.md.
 tenant: hamfie
 size: small
+# 250 Mbit/s in and out, per pod (platform/policy/tenant-bandwidth.yaml).
+bandwidth: 250M
