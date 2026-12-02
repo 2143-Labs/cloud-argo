@@ -152,7 +152,11 @@ Then everything converges without anyone typing more:
 - **Cloud cluster (Argo CD, wave 5):** the Capsule Tenant, the baseline, the tenant-wide quota, the
   AppProject, the Gateway, and the PostSync Job `openbao/bao-tenant-<t>`, which runs
   `charts/tenant/files/bao-tenant.sh` and creates the OpenBao namespace `t-<t>` (below). A failed
-  Job fails the sync, and the ApplicationSet retries it with backoff.
+  Job fails the sync, and the ApplicationSet retries it with backoff. Argo runs PostSync hooks only
+  after a healthy sync, and a wildcard tenant's Gateway is Degraded until its certificate exists,
+  so the Job waits for the certificate (DNS-01 after the reconciler's deSEC changes) and runs on a
+  retry: for `demo` the certificate was Ready 4 minutes after the merge and the Job ran 3 minutes
+  later.
 - **Home cluster (`cloud-tenants` reconciler in `2143-Labs/argo`, every five minutes):** the
   Pocket ID group `tenant-<t>-admin` (a "ready for members" ntfy follows), the shared group
   `tenant-members`, the two deSEC changes for `*.<t>.cloud.2143.me` (the wildcard A record and a
