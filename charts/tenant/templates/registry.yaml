@@ -8,13 +8,16 @@ tenant policy, quota or gVisor injection applies, and the tenant cannot edit it.
     dotfiles-platform mounts at /var/lib/tenant-registry/<tenant> on
     registry.node (custom.platform.registryTenants). local-path would not cap
     the size. reclaimPolicy Retain: removing the registry keeps the images.
-  * Credentials: htpasswd and the cleaner's password come from OpenBao
-    platform/registry-<tenant>/zot through role registry-<tenant>
-    (scripts/bao-bootstrap.sh). The tenant's push and pull users live in its own
-    OpenBao namespace (kv/registry). The tenant makes the pull Secret with its
-    own ExternalSecret (docs/tenancy.md, "Pulling from a tenant registry"): a
-    Capsule-replicated one cannot work, because Capsule refuses ESO's writes to
-    replicated objects and also runs its own templating over ESO's template.
+  * Credentials: generated once by the tenant's OpenBao Job (files/bao-tenant.sh,
+    REGISTRY_HOST) into platform/registry-<tenant>/zot (push, pull and cleaner
+    passwords) and the tenant's own kv/registry, never overwritten. This
+    namespace reads its subtree through the shared role `registry`, whose
+    templated policy eso-registry is keyed on the ServiceAccount's namespace
+    (scripts/bao-bootstrap.sh). ESO renders the bcrypt htpasswd itself. The
+    tenant makes the pull Secret with its own ExternalSecret (docs/tenancy.md,
+    "Pulling from a tenant registry"): a Capsule-replicated one cannot work,
+    because Capsule refuses ESO's writes to replicated objects and also runs
+    its own templating over ESO's template.
   * Cleaner: a sidecar (files/registry-cleaner.py) that deletes the oldest
     images through zot's API while the volume is above cleanerThreshold, never
     the newest image of a repository. zot's GC frees the blobs after gcDelay.
@@ -101,7 +104,9 @@ data:
   {{ .Values.openbao.caKey }}: |
     {{- required "openbao.caBundle must be the OpenBao CA PEM" .Values.openbao.caBundle | nindent 4 }}
 ---
-# Reads platform/registry-<tenant>/* only (root OpenBao namespace).
+# Reads platform/registry-<tenant>/* only (root OpenBao namespace): role
+# `registry` is shared by every registry-* namespace, and its policy is
+# templated on the caller's ServiceAccount namespace.
 apiVersion: external-secrets.io/v1
 kind: SecretStore
 metadata:
@@ -122,7 +127,7 @@ spec:
       auth:
         kubernetes:
           path: {{ .Values.openbao.authMount | quote }}
-          role: {{ $ns | quote }}
+          role: registry
           serviceAccountRef:
             name: eso
 ---
@@ -141,11 +146,28 @@ spec:
   target:
     name: zot-htpasswd
     creationPolicy: Owner
+    template:
+      engineVersion: v2
+      # ESO's htpasswd function; the hash is salted, so every hourly refresh
+      # rewrites the file with new hashes and zot reloads it. Harmless churn.
+      data:
+        htpasswd: |
+          {{ printf "{{ htpasswd %q .push %q }}" (printf "%s-push" .Values.tenant) "bcrypt" }}
+          {{ printf "{{ htpasswd %q .pull %q }}" (printf "%s-pull" .Values.tenant) "bcrypt" }}
+          {{ printf "{{ htpasswd %q .cleaner %q }}" "cleaner" "bcrypt" }}
   data:
-    - secretKey: htpasswd
+    - secretKey: push
       remoteRef:
         key: {{ printf "%s/zot" $ns | quote }}
-        property: htpasswd
+        property: pushPassword
+    - secretKey: pull
+      remoteRef:
+        key: {{ printf "%s/zot" $ns | quote }}
+        property: pullPassword
+    - secretKey: cleaner
+      remoteRef:
+        key: {{ printf "%s/zot" $ns | quote }}
+        property: cleanerPassword
 ---
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret

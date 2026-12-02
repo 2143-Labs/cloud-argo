@@ -150,13 +150,12 @@ contract (`tenants/README.md`) can be added to the file afterwards.
 Then everything converges without anyone typing more:
 
 - **Cloud cluster (Argo CD, wave 5):** the Capsule Tenant, the baseline, the tenant-wide quota, the
-  AppProject, the Gateway, and the PostSync Job `openbao/bao-tenant-<t>`, which runs
-  `charts/tenant/files/bao-tenant.sh` and creates the OpenBao namespace `t-<t>` (below). A failed
-  Job fails the sync, and the ApplicationSet retries it with backoff. Argo runs PostSync hooks only
-  after a healthy sync, and a wildcard tenant's Gateway is Degraded until its certificate exists,
-  so the Job waits for the certificate (DNS-01 after the reconciler's deSEC changes) and runs on a
-  retry: for `demo` the certificate was Ready 4 minutes after the merge and the Job ran 3 minutes
-  later.
+  AppProject, the Gateway, and the Sync hook Job `openbao/bao-tenant-<t>` (wave -1, so it runs
+  before every other resource of each sync), which runs `charts/tenant/files/bao-tenant.sh` and
+  creates the OpenBao namespace `t-<t>` (below). A failed Job fails the sync before anything else
+  is applied, and the ApplicationSet retries it with backoff. It runs first, not after a healthy
+  sync, because it also creates the registry credentials that a new registry needs to become
+  healthy; so it no longer waits for a wildcard tenant's certificate either.
 - **Home cluster (`cloud-tenants` reconciler in `2143-Labs/argo`, every five minutes):** the
   Pocket ID group `tenant-<t>-admin` (a "ready for members" ntfy follows), the shared group
   `tenant-members`, the two deSEC changes for `*.<t>.cloud.2143.me` (the wildcard A record and a
@@ -243,7 +242,7 @@ Record the tenant on the operator board.
 |Turn on `wildcardTLS`|Set `wildcardTLS: true`; the home reconciler makes the two deSEC changes within five minutes. The Gateway's issuer annotation switches every listener to DNS-01, because a Gateway carries one issuer annotation.|
 |Another member|Add them to the Pocket ID group `tenant-<t>-admin`. Nothing else; see [Adding or removing a member](#adding-or-removing-a-member).|
 |Another repository|Add its exact URL to `repos`.|
-|Private registry|1. dotfiles-platform: add the tenant to `registryTenants` on the node that should hold it and deploy (a fixed-size ext4 image at `/var/lib/tenant-registry/<t>`). 2. Owner, in OpenBao: write `platform/registry-<t>/zot` (`htpasswd` for `<t>-push`, `<t>-pull` and `cleaner`; `cleanerPassword`), the tenant's `kv/registry` (push and pull users and passwords), and the `eso-registry-<t>` policy and `registry-<t>` role (add `registry-<t>` to `NAMESPACES` in `scripts/bao-bootstrap.sh`). 3. Set `registry: {enabled: true, node: <node>, size: <image size>}` in `tenants/<t>.yaml`. Each tenant namespace that pulls needs the tenant's own ExternalSecret `registry-pull`, see [Pulling from a tenant registry](#pulling-from-a-tenant-registry). Above `cleanerThreshold` the oldest images are deleted, never the newest of a repository.|
+|Private registry|1. dotfiles-platform: add the tenant to `registryTenants` on the node that should hold it and deploy (a fixed-size ext4 image at `/var/lib/tenant-registry/<t>`). 2. Set `registry: {enabled: true, node: <node>, size: <image size>}` in `tenants/<t>.yaml`. The tenant's OpenBao Job generates the credentials on the first sync and never overwrites them: `platform/registry-<t>/zot` (push, pull and cleaner passwords; ESO renders zot's htpasswd from them, read through the shared role `registry`) and the tenant's `kv/registry` (host, push and pull users and passwords), where the tenant reads them. Each tenant namespace that pulls needs the tenant's own ExternalSecret `registry-pull`, see [Pulling from a tenant registry](#pulling-from-a-tenant-registry). Above `cleanerThreshold` the oldest images are deleted, never the newest of a repository. To rotate, an admin runs `bao kv metadata delete -mount=platform registry-<t>/zot` and `bao kv metadata delete -namespace=t-<t> -mount=kv registry`, syncs `tenant-<t>`, then deletes the zot pod so the cleaner rereads its password.|
 |Node reinstalled with a new podCIDR|Update `edge.sources` in `charts/tenant/values.yaml`, following its comment. Otherwise the edge-to-pod path breaks on that node while intra-tenant traffic keeps working.|
 
 ## Pulling from a tenant registry
@@ -382,6 +381,7 @@ everything in them. That is the point of no return for data, so step 2 comes fir
    - `bao namespace delete t-<t>`. The delete cascades to the namespace's mounts, policies and
      tokens, and runs in the background.
    - Repeat `bao namespace list` until `t-<t>/` is gone.
+   - If the tenant had a registry: `bao kv metadata delete -mount=platform registry-<t>/zot`.
 6. **Pocket ID (owner).**
    - Delete the group `tenant-<t>-admin` (the reconciler never deletes, and no longer recreates
      it once the file is gone).

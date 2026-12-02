@@ -165,14 +165,19 @@ state; wipe their raft data after the restore point is confirmed).
 `charts/tenant/files/bao-tenant.sh <tenant> <group>` creates `t-<tenant>` with KV `kv/`,
 kubernetes auth (role `eso` bound to SA `eso` in `t-<tenant>-*`) and OIDC (role
 `tenant` bound to the Pocket ID group, `tenant-<tenant>-admin` by default,
-policy `tenant-admin`). It is idempotent. The tenant chart runs it after every
-sync as the PostSync Job `openbao/bao-tenant-<tenant>`
+policy `tenant-admin`). It is idempotent. The tenant chart runs it at the start
+of every sync as the Sync hook Job `openbao/bao-tenant-<tenant>` (wave -1)
 (`charts/tenant/templates/openbao-job.yaml`), logged in as ServiceAccount
 `openbao/tenant-provisioner` through the root kubernetes role of the same name.
 That role's policy, written by `scripts/bao-bootstrap.sh`, can create and read
 namespaces (no delete), write exactly the objects the script writes inside a
 first-level namespace (`+/...` paths), and read the cloud-openbao client secret
-at `platform/openbao/tenant-oidc`, which the bootstrap stores. The two
+at `platform/openbao/tenant-oidc`, which the bootstrap stores. With `registry.enabled` it
+also creates the registry credentials once (`platform/registry-<tenant>/zot`
+and the tenant's `kv/registry`; create without update, so never overwritten).
+Every registry namespace reads its own `platform/registry-<tenant>/*` through
+the shared role `registry` and the policy `eso-registry`, templated on the
+ServiceAccount's namespace. The two
 `cloud-openbao` callback URLs registered in Pocket ID cover every tenant:
 `https://bao.cloud.2143.me/v1/t-*/auth/oidc/oidc/callback` and
 `https://bao.cloud.2143.me/ui/vault/auth/oidc/oidc/callback?namespace=t-*`.
