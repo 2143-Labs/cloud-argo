@@ -163,7 +163,9 @@ scripts/new-tenant.sh <t> --size small --github <their-github-user>
 
 It writes `tenants/<t>.yaml` on a fresh checkout of `origin/main`, opens a pull request and merges
 it. Options: `--group` for a Pocket ID group other than `tenant-<t>-admin`, `--no-wildcard` for no
-`*.<t>.cloud.2143.me`, `--no-merge` to leave the pull request open. Every other key in the
+`*.<t>.cloud.2143.me`, `--registry-node plat-bos|plat-nyc` for a private registry whose volume
+lives on that node (it must first be listed in the node's `custom.platform.registryTenants` in
+dotfiles), `--no-merge` to leave the pull request open. Every other key in the
 contract (`tenants/README.md`) can be added to the file afterwards.
 
 Then everything converges without anyone typing more:

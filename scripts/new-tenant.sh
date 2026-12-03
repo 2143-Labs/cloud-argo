@@ -15,7 +15,8 @@ set -euo pipefail
 usage() {
   cat <<'EOF'
 usage: scripts/new-tenant.sh <name> [--size small|medium|large] [--github <user>]
-                             [--group <pocket-id-group>] [--no-wildcard] [--no-merge]
+                             [--group <pocket-id-group>] [--no-wildcard]
+                             [--registry-node plat-bos|plat-nyc] [--no-merge]
 
   <name>         lowercase letters and digits, at most 30 characters
   --size         quota size (default small): small 1 CPU / 2Gi, medium 2 / 4Gi,
@@ -23,6 +24,9 @@ usage: scripts/new-tenant.sh <name> [--size small|medium|large] [--github <user>
   --github       the friend's GitHub username; gets push on 2143-Labs/tenant-<name>
   --group        Pocket ID group (default tenant-<name>-admin)
   --no-wildcard  no *.<name>.cloud.2143.me hostnames
+  --registry-node a private registry at registry.<name>.cloud.2143.me on
+                  plat-bos or plat-nyc; needs "<name>" in registryTenants for
+                  that node in dotfiles, deployed first
   --no-merge     open the pull request but leave it unmerged
 EOF
 }
@@ -32,11 +36,13 @@ SIZE="small"
 GITHUB=""
 GROUP=""
 WILDCARD=1
+REGISTRY_NODE=""
 MERGE=1
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --size) SIZE="${2:-}"; shift 2 || { usage >&2; exit 2; } ;;
+    --registry-node) REGISTRY_NODE="${2:-}"; shift 2 || { usage >&2; exit 2; } ;;
     --github) GITHUB="${2:-}"; shift 2 || { usage >&2; exit 2; } ;;
     --group) GROUP="${2:-}"; shift 2 || { usage >&2; exit 2; } ;;
     --no-wildcard) WILDCARD=0; shift ;;
@@ -53,6 +59,14 @@ fail_usage() { printf 'error: %s\n\n' "$1" >&2; usage >&2; exit 2; }
 [ -n "$NAME" ] || fail_usage "a tenant name is required"
 [[ "$NAME" =~ ^[a-z0-9]{1,30}$ ]] || fail_usage "name must be lowercase letters and digits, at most 30"
 case "$SIZE" in small|medium|large) ;; *) fail_usage "size must be small, medium or large" ;; esac
+if [ -n "$REGISTRY_NODE" ]; then
+  case "$REGISTRY_NODE" in
+    plat-bos|plat-nyc) ;;
+    *) fail_usage "registry-node must be plat-bos or plat-nyc" ;;
+  esac
+  # registry.<name>.cloud.2143.me needs the tenant's wildcard certificate.
+  [ "$WILDCARD" -eq 1 ] || fail_usage "registry-node cannot be combined with --no-wildcard"
+fi
 if [ -n "$GITHUB" ] && ! [[ "$GITHUB" =~ ^[A-Za-z0-9-]{1,39}$ ]]; then
   fail_usage "github must be a GitHub username"
 fi
@@ -81,6 +95,8 @@ file="tenants/${NAME}.yaml"
     "$NAME" "$(date -u +%Y-%m-%d)"
   printf 'tenant: %s\n' "$NAME"
   printf 'size: %s\n' "$SIZE"
+  [ -z "$REGISTRY_NODE" ] ||
+    printf 'registry: {enabled: true, node: %s, size: 5Gi}\n' "$REGISTRY_NODE"
   [ -z "$GITHUB" ] || printf 'github: %s\n' "$GITHUB"
   [ -z "$GROUP" ] || printf 'oidcGroup: %s\n' "$GROUP"
   [ "$WILDCARD" -eq 1 ] || printf 'wildcardTLS: false\n'
@@ -112,5 +128,8 @@ Tenant ${NAME} $([ "$MERGE" -eq 1 ] && echo "is merged" || echo "has an open pul
 EOF
 if [ "$WILDCARD" -eq 1 ]; then
   echo "  Hostnames:  *.${NAME}.cloud.2143.me"
+fi
+if [ -n "$REGISTRY_NODE" ]; then
+  echo "  Registry:   registry.${NAME}.cloud.2143.me (needs \"${NAME}\" in registryTenants for ${REGISTRY_NODE} in dotfiles, deployed first)"
 fi
 echo "  Check:      scripts/verify-tenant.sh ${NAME}   (after about ten minutes)"
