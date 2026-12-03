@@ -1,0 +1,90 @@
+# Argo CD credentials for the GitHub App `2143-cloud-argo`, one repo-creds
+# Secret per installation. A tenant ApplicationSet names one of them in
+# pullRequest.github.appSecretName (that lookup is by name among Argo's
+# repo-creds Secrets in namespace argocd), so the PR generator can list pull
+# requests of a private repository without any per-repository git secret.
+#
+# The url matches no repository on purpose: Argo only ever uses an appSecret
+# for the pullRequest generator's metadata calls, never to clone, so git access
+# to cloud-argo and the tenant repos cannot start depending on this App. For
+# the lookup to find an entry, the url must still be unique per installation.
+#
+# The KV entry platform/argocd/github-app holds appID, privateKey and one
+# installation-<account> property per installation (both lowercased). Another
+# installation is one more ExternalSecret here plus one more KV property.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: github-app-2143-labs
+  namespace: argocd
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: argocd
+    kind: SecretStore
+  target:
+    name: github-app-2143-labs
+    creationPolicy: Owner
+    template:
+      engineVersion: v2
+      metadata:
+        labels:
+          # Argo CD finds repo-creds Secrets by this label.
+          argocd.argoproj.io/secret-type: repo-creds
+      data:
+        type: git
+        url: https://pull-requests.github-app.invalid/2143-Labs
+        githubAppID: "{{ .appID }}"
+        githubAppInstallationID: "{{ .installation }}"
+        githubAppPrivateKey: "{{ .privateKey }}"
+  data:
+    - secretKey: appID
+      remoteRef:
+        key: argocd/github-app
+        property: appID
+    - secretKey: privateKey
+      remoteRef:
+        key: argocd/github-app
+        property: privateKey
+    - secretKey: installation
+      remoteRef:
+        key: argocd/github-app
+        property: installation-2143-labs
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: github-app-sofiaoliva
+  namespace: argocd
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: argocd
+    kind: SecretStore
+  target:
+    name: github-app-sofiaoliva
+    creationPolicy: Owner
+    template:
+      engineVersion: v2
+      metadata:
+        labels:
+          argocd.argoproj.io/secret-type: repo-creds
+      data:
+        type: git
+        url: https://pull-requests.github-app.invalid/SofiaOliva
+        githubAppID: "{{ .appID }}"
+        githubAppInstallationID: "{{ .installation }}"
+        githubAppPrivateKey: "{{ .privateKey }}"
+  data:
+    - secretKey: appID
+      remoteRef:
+        key: argocd/github-app
+        property: appID
+    - secretKey: privateKey
+      remoteRef:
+        key: argocd/github-app
+        property: privateKey
+    - secretKey: installation
+      remoteRef:
+        key: argocd/github-app
+        property: installation-sofiaoliva
