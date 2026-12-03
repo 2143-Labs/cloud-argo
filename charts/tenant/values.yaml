@@ -132,7 +132,7 @@ gitDeploy:
 # InterceptorRoute and a ScaledObject. `interceptor` names the add-on's proxy
 # Service and pods (release keda-add-ons-http in namespace keda).
 scaleToZero:
-  enabled: false
+  enabled: true
   interceptor:
     namespace: keda
     service: keda-add-ons-http-interceptor-proxy
