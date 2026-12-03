@@ -1,3 +1,6 @@
 # Tenant demo. Created by scripts/new-tenant.sh on 2026-12-02. Contract: tenants/README.md.
 tenant: demo
 size: small
+# Private registry at registry.demo.cloud.2143.me. Its 5 GiB volume is the
+# dotfiles-platform image on plat-nyc (custom.platform.registryTenants).
+registry: {enabled: true, node: plat-nyc, size: 5Gi}

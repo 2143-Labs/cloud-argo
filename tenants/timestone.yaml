@@ -37,3 +37,6 @@ hostnames: []
 # *.timestone.cloud.2143.me (deSEC: explicit wildcard A record, and the
 # cert-manager token may write _acme-challenge.timestone.cloud TXT).
 wildcardTLS: true
+# Private registry at registry.timestone.cloud.2143.me. Its 5 GiB volume is
+# the dotfiles-platform image on plat-bos (custom.platform.registryTenants).
+registry: {enabled: true, node: plat-bos, size: 5Gi}
