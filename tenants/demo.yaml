@@ -1,5 +1,3 @@
 # Tenant demo. Created by scripts/new-tenant.sh on 2026-12-02. Contract: tenants/README.md.
 tenant: demo
 size: small
-# Scale-to-zero catch-all route, proven here first (charts/tenant scaleToZero).
-scaleToZero: {enabled: true}
