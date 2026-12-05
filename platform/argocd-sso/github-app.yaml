@@ -12,6 +12,8 @@
 # The KV entry platform/argocd/github-app holds appID, privateKey and one
 # installation-<account> property per installation (both lowercased). Another
 # installation is one more ExternalSecret here plus one more KV property.
+# Write the entry with scripts/github-app-openbao.sh (docs/tenancy.md,
+# "PR previews").
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:

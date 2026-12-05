@@ -82,6 +82,7 @@ t-alice-argo    Argo only  platform-owned; Application root, alice's Application
     attach and logs;
   - Deployments, StatefulSets, ReplicaSets, Jobs, CronJobs, HPAs and PDBs;
   - HTTPRoutes and GRPCRoutes, with read-only access to Gateways;
+  - ScaledObjects and InterceptorRoutes, the two kinds scale to zero needs;
   - Roles and RoleBindings, so they can hand out what they already hold;
   - ExternalSecrets, with read-only access to the SecretStore.
 
@@ -98,10 +99,17 @@ t-alice-argo    Argo only  platform-owned; Application root, alice's Application
   guardrails, and tenants create Roles with `kubectl` instead (Argo v3.5.2, argo-cd #29436).
   Every tenant Application (`root` and the ones they declare in `t-<t>-argo`) syncs as the
   ServiceAccount `t-<t>-argo:deployer`, which holds `tenant-workloads` and nothing more, never as
-  Argo's own controller.
+  Argo's own controller. They write `ApplicationSet`s there too, for PR previews (see
+  [PR previews](#pr-previews-tenant-applicationsets-and-the-github-app)).
 - **Ingress:** one Gateway `t-<t>` with one HTTPS listener per reviewed hostname, plus
   `*.<t>.cloud.2143.me` when `wildcardTLS` is on. Routes in their namespaces attach through the
   `2143.me/tenant=<t>` selector.
+- **Scale to zero:** the shared KEDA HTTP add-on in `keda`. A Deployment without `replicas`, a
+  Service, an `InterceptorRoute` and a `ScaledObject` are enough; the platform's catch-all route
+  on `*.<t>.cloud.2143.me` puts them on the internet and the interceptor starts the pod on the
+  first request. See [Scale to zero](#scale-to-zero-keda-http-add-on).
+- **Private registry:** `registry.<t>.cloud.2143.me` on every tenant with `wildcardTLS` (all but
+  `canary`), with push and pull credentials in `kv/registry`.
 - **Secrets:** a namespaced SecretStore `openbao` and a ServiceAccount `eso` in every namespace
   they create, reading the OpenBao namespace `t-<t>` (KV v2 `kv/`). Two example keys show where
   things go: `kv/demo` (app secrets, read by pods) and `kv/ci/demo` (values CI may read). The
@@ -130,6 +138,18 @@ t-alice-argo    Argo only  platform-owned; Application root, alice's Application
 - Write NetworkPolicies (read-only), or create cert-manager objects, EndpointSlices, Endpoints,
   SecretStores, DaemonSets or `resource.k8s.io` device claims. CNPG is not available in tenant
   namespaces yet.
+- Use KEDA beyond the HTTP add-on: no `ScaledJob`, `TriggerAuthentication` or
+  `HTTPScaledObject`, no `authenticationRef`, and only the `cpu`, `memory` and `cron` triggers
+  plus `external-push` to `keda-add-ons-http-external-scaler.keda:9090`
+  (`tenant-scaledobject-triggers`). Any other trigger would make the KEDA operator open a
+  tenant-chosen connection from outside the tenant's NetworkPolicy.
+- Point an `InterceptorRoute` at another tenant's host: every rule must list hosts, each one
+  label under `<t>.cloud.2143.me` (`tenant-interceptorroute-hosts`). The add-on's routing table
+  is cluster-wide and detects no duplicates, so an unchecked route could take a hostname that is
+  not the tenant's.
+- Generate an Application for a project other than `<t>`, or run an ApplicationSet outside
+  `t-<t>-argo`. A generated Application lands in the set's namespace, and the AppProject admits
+  only its own `sourceNamespaces`, so a templated `project: platform` is refused.
 - Label a namespace for the home node, or read anything in `argocd`, `openbao`, `traefik`, the
   platform namespaces or another tenant.
 - Reach anything on the tailnet except the API: port 6443, or capsule-proxy on port 30901, which
@@ -391,6 +411,142 @@ The image's entrypoint is `node`, so `CMD` names only the script. Go uses
 `gcr.io/distroless/static-debian13:nonroot`, Python `gcr.io/distroless/python3-debian13:nonroot`
 (entrypoint `python3.13`).
 
+## Scale to zero (KEDA HTTP add-on)
+
+KEDA 2.21.1 (`apps/keda.yaml`, wave -4) and the HTTP add-on 0.16.0
+(`apps/keda-http-addon.yaml`, wave -3) run once for the cluster, in namespace `keda`, with values
+in `platform/keda/`. The add-on's two Services are the contract the chart and the policies name:
+
+- `keda-add-ons-http-interceptor-proxy:8080`, in the request path of every site, with two to four
+  replicas that never drop to zero;
+- `keda-add-ons-http-external-scaler.keda:9090`, which KEDA asks for the request count.
+
+A shared autoscaler is acceptable because every pod it creates is still admitted against the
+tenant's quota.
+
+`scaleToZero.enabled` is on in `charts/tenant/values.yaml`, so every tenant with `wildcardTLS`
+(`canary` has none) also gets `charts/tenant/templates/scale-to-zero.yaml`:
+
+- a `ReferenceGrant` `t-<t>-interceptor` in `keda`, letting an HTTPRoute in `t-<t>-argo` call the
+  interceptor Service;
+- an HTTPRoute `scale-to-zero` in `t-<t>-argo`, on the Gateway's `wildcard` listener, for
+  `*.<t>.cloud.2143.me`, with the interceptor as its backend.
+
+The route lives in `t-<t>-argo` because the chart cannot know which namespaces the tenant will
+create, and a ReferenceGrant must name the namespace its route comes from. Tenants hold no route
+rights there, so they cannot repoint it.
+
+A tenant site is then a Deployment without `replicas`, a Service, an `InterceptorRoute` (host to
+that Service) and a `ScaledObject` (`minReplicaCount: 0`, one `external-push` trigger naming the
+interceptor route). The interceptor finds the host, scales the Deployment up and holds the
+connection until the pod answers; a host that no `InterceptorRoute` claims gets the interceptor's
+404, which is also how the catch-all route is checked.
+
+**Precedence.** A tenant HTTPRoute for an exact host still wins: Traefik's router priority
+includes the hostname length, and `demo.ewan.cloud.2143.me` is longer than
+`*.ewan.cloud.2143.me`. A route on a one-character label (`x.ewan.cloud.2143.me`) ties with the
+wildcard and may lose.
+
+**Guardrails.** `platform/policy/tenant-keda-guard.yaml` holds two Deny policies, both matching
+namespaces labelled `2143.me/tenant`:
+
+- `tenant-interceptorroute-hosts` requires every rule, `staticRoutes` included, to list hosts,
+  each one label under the tenant's own `<t>.cloud.2143.me`. The add-on keeps one routing table
+  for the whole cluster and detects no duplicates (`pkg/routing/tablememory.go`), so an
+  unconstrained route in one namespace could take another tenant's hostname.
+- `tenant-scaledobject-triggers` allows only `cpu`, `memory`, `cron` and `external-push` to
+  `keda-add-ons-http-external-scaler.keda:9090`, with no `authenticationRef`. The KEDA operator
+  opens the connection a trigger names from namespace `keda`, outside the tenant's NetworkPolicy,
+  so any other trigger would be a way to reach cluster-internal addresses.
+
+`tenant-workloads` grants `scaledobjects` and `interceptorroutes` and nothing else from those
+groups; there are no `scaledjobs`, `triggerauthentications` or `httpscaledobjects`. The
+`tenant-allow` NetworkPolicy admits the interceptor pods, which forward requests for the tenant's
+own hostnames only.
+
+Measured on `demo`: 2.7 to 4.3 seconds from a cold request to a response on a gVisor pod (the
+first one includes the image pull), and the Deployment returns to zero after its
+`cooldownPeriod`. The tenant-side recipe is in the tenant repository README
+(`2143-Labs/tenant-template`); `2143-Labs/tenant-ewan` is the live reference (`apps/demo/`,
+`deploy/demo.yaml`, `.github/workflows/demo.yml`).
+
+## PR previews: tenant ApplicationSets and the GitHub App
+
+A preview is an ApplicationSet in the tenant's own `t-<t>-argo` with Argo's `pullRequest`
+generator and a template that deploys the PR's image at `<site>-<number>.<t>.cloud.2143.me`. The
+controller runs once for the cluster and serves the tenant namespaces through three settings in
+`bootstrap/argocd/cmd-params.yaml`:
+
+- `applicationsetcontroller.namespaces: "t-*-argo"`;
+- `applicationsetcontroller.allowed.scm.providers: "https://api.github.com/"` (an empty `api`,
+  github.com, is always allowed; any other must be listed);
+- `applicationsetcontroller.enable.tokenref.strict.mode: "true"`.
+
+The controller reads them only at startup: after a change, delete its pod
+(`kubectl -n argocd delete pod -l app.kubernetes.io/name=argocd-applicationset-controller`).
+
+Two bindings keep a tenant inside its slice. A generated Application lands in the ApplicationSet's
+namespace, and the tenant's AppProject `<t>` admits only the namespaces in its `sourceNamespaces`
+(`t-<t>-argo`), so a template that says `project: platform` is refused. The Role
+`tenant-argo-applications` covers `applicationsets` only in that one namespace.
+
+**The GitHub App.** A private repository needs a credential the generator can use without a
+per-repository git secret. The App `2143-cloud-argo` (id 6021526, owned by `2143-Labs`) has
+Contents read-only, Pull requests read-only and no webhook, and is installable on any account. It
+is installed on `2143-Labs` (all repositories); the `SofiaOliva` install (`chisato.moe`) is still
+pending, so `github-app-sofiaoliva` stays in `SecretSyncedError` until it exists and the script
+below is rerun. Its
+credentials live in the KV entry `platform/argocd/github-app`:
+
+- `appID`;
+- `privateKey`, the App's PEM;
+- one `installation-<account>` property per installation, the account lowercased
+  (`installation-2143-labs`, `installation-sofiaoliva`).
+
+`platform/argocd-sso/github-app.yaml` renders that entry into Argo `repo-creds` Secrets, one per
+installation (`github-app-2143-labs`, `github-app-sofiaoliva`). A tenant ApplicationSet names one
+in `pullRequest.github.appSecretName`; Argo looks it up by name among the `repo-creds` Secrets in
+namespace `argocd`, so the Secret name matters and the URL only has to be unique. That URL
+(`https://pull-requests.github-app.invalid/<Account>`) matches no repository on purpose: Argo uses
+the App for the generator's metadata calls only, never to clone, and git access to `cloud-argo`
+and the tenant repositories does not depend on it.
+
+**Write or refresh the KV entry** with `scripts/github-app-openbao.sh`, which logs in with OIDC,
+lists the App's installations and stores the App id, the key and one installation property per
+account:
+
+```bash
+nix shell --no-update-lock-file nixpkgs#openbao nixpkgs#jq nixpkgs#openssl nixpkgs#curl \
+  -c bash scripts/github-app-openbao.sh <app-id> <path-to-key.pem>
+```
+
+It refuses to run until the App is installed on `2143-Labs`, and warns while `SofiaOliva` is
+missing. **Adding an installation:** install the App on the account, add one ExternalSecret to
+`platform/argocd-sso/github-app.yaml`, rerun the script (it writes a new KV version with the extra
+`installation-<account>` property), and refresh the Argo Secrets. **Rotating the key:** generate a
+new private key in the App's settings, rerun the script with it, then delete the old key there.
+ESO picks the new version up within its one-hour refresh.
+
+The App is shared by every tenant. Any tenant's ApplicationSet can name either Secret and so list
+pull-request metadata (number, branch, head SHA, labels) of every repository that installation
+covers. It cannot read code through Argo, because the credential URL matches no repository.
+
+**Which PRs become previews.** The generator polls every 120 seconds (`requeueAfterSeconds`); no
+webhook is added. The generator filters on the label `preview`, which the tenant's workflow adds to
+same-repo pull requests only. Fork pull requests are skipped: a fork's workflow has no write token
+and cannot label the PR in the base repository. It also should not be able to mint a GitHub OIDC
+token, which is what keeps the tenant's `*-pr` OpenBao role out of reach; that is GitHub's rule as
+understood, not tested here. If a fork PR can mint one, delete the `*-pr` role.
+
+**A preview that will not go away.** A generated Application that names a project the tenant may
+not use reports `UnknownError ... not permitted to use project`; with
+`resources-finalizer.argocd.argoproj.io` on it, Argo refuses to act and the deletion hangs. The
+tenant removes the finalizer itself, since they hold update on Applications in `t-<t>-argo`:
+
+```bash
+kubectl -n t-<t>-argo patch application <name> --type=merge -p '{"metadata":{"finalizers":null}}'
+```
+
 ## Adding or removing a member
 
 A member is a person in a tenant's Pocket ID group. Membership is the only per-person state: the
@@ -517,6 +673,11 @@ everything in them. That is the point of no return for data, so step 2 comes fir
 |Capsule Tenant, baseline, namespace policy|`charts/tenant/templates/{tenant,baseline,namespace-policy}.yaml`|
 |What a tenant may do inside its namespaces|`platform/rbac/tenant-workloads.yaml`|
 |ApplicationSet|`apps/tenants.yaml`|
+|Shared KEDA and HTTP add-on|`apps/keda.yaml`, `apps/keda-http-addon.yaml`, `platform/keda/`|
+|KEDA guard policies|`platform/policy/tenant-keda-guard.yaml`|
+|Catch-all scale-to-zero route|`charts/tenant/templates/scale-to-zero.yaml`|
+|GitHub App repo-creds for PR generators|`platform/argocd-sso/github-app.yaml`, `scripts/github-app-openbao.sh`|
+|ApplicationSet controller settings|`bootstrap/argocd/cmd-params.yaml`|
 |Cluster policies and RuntimeClass|`platform/policy/`, applied by `apps/policy.yaml` (wave -6)|
 |Tailnet admission and ACL|`platform/headscale/configmap.yaml`|
 |OpenBao tenant script and its Job|`charts/tenant/files/bao-tenant.sh`, `charts/tenant/templates/openbao-job.yaml`|
