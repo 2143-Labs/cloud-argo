@@ -93,14 +93,17 @@ bandwidth: ""
 # HTTP-01 certificate. Add a DNS A record for the name (both cloud edge IPs)
 # before adding it here, and get review: a hostname implies a public route.
 # *.<tenant>.<domain> is granted by wildcardTLS below, not by this list.
+# On a wildcardTLS tenant these listeners are on a second Gateway,
+# t-<tenant>-hosts, with the HTTP-01 issuer, because the wildcard Gateway's
+# issuer is DNS-01.
 hostnames: []
 
 # Serve *.<tenant>.<domain>. A wildcard certificate needs DNS-01 and two deSEC
 # changes per tenant (the *.<tenant>.cloud A record and a TXT policy for
 # _acme-challenge.<tenant>.cloud on the cert-manager token); the home
-# cloud-tenants reconciler makes both. Turning it on switches the Gateway's
-# cert-manager issuer annotation to letsencrypt-dns01 for all of the tenant's
-# listeners.
+# cloud-tenants reconciler makes both. Turning it on switches this Gateway's
+# cert-manager issuer annotation to letsencrypt-dns01; concrete `hostnames` are
+# then served by t-<tenant>-hosts with HTTP-01 instead.
 wildcardTLS: true
 
 # Optional private container registry (zot), run by the platform in namespace
@@ -133,6 +136,14 @@ gitDeploy:
 # Service and pods (release keda-add-ons-http in namespace keda).
 scaleToZero:
   enabled: true
+  # Reviewed custom domains, each also listed in `hostnames`, that the
+  # platform routes to the interceptor (HTTPRoute scale-to-zero-hosts) and
+  # that this tenant's InterceptorRoutes may claim
+  # (tenant-<tenant>-interceptorroute-hosts). Needs wildcardTLS. Point the
+  # domain's A records at both cloud edge IPs first: its certificate is
+  # HTTP-01. Names under <tenant>.<domain> need no entry; the wildcard
+  # already covers them.
+  hostnames: []
   interceptor:
     namespace: keda
     service: keda-add-ons-http-interceptor-proxy

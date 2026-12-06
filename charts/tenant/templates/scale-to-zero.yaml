@@ -16,6 +16,10 @@ and a ScaledObject, and no route of its own.
   * A tenant HTTPRoute for an exact host outranks this route: Traefik's router
     priority includes the hostname length, and an exact name is longer than
     the *.<tenant> pattern. A one-character label ties.
+  * The custom domains in scaleToZero.hostnames get the route below, on the
+    second Gateway, to the same interceptor. Do not also point a tenant
+    HTTPRoute at such a name: two routes with the same exact host tie, and the
+    request then reaches the site without the interceptor's cold start.
   * Hosts no InterceptorRoute claims get the interceptor's 404.
 */}}
 {{- if and .Values.scaleToZero.enabled .Values.wildcardTLS }}
@@ -60,4 +64,36 @@ spec:
           name: {{ $i.service | quote }}
           namespace: {{ $i.namespace | quote }}
           port: {{ $i.port }}
+{{- if .Values.scaleToZero.hostnames }}
+---
+# Custom domains (scaleToZero.hostnames) on Gateway t-<tenant>-hosts, to the
+# same interceptor. Same namespace, so the ReferenceGrant above covers it.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: scale-to-zero-hosts
+  namespace: {{ include "tenant.argoNamespace" . | quote }}
+  labels:
+    {{- include "tenant.labels" . | nindent 4 }}
+spec:
+  parentRefs:
+    {{- range .Values.scaleToZero.hostnames }}
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: {{ include "tenant.hostsGatewayName" $ | quote }}
+      namespace: {{ $.Values.edge.namespace | quote }}
+      sectionName: {{ printf "host-%s" (include "tenant.hostSlug" .) | quote }}
+    {{- end }}
+  hostnames:
+    {{- range .Values.scaleToZero.hostnames }}
+    - {{ . | quote }}
+    {{- end }}
+  rules:
+    - backendRefs:
+        - group: ""
+          kind: Service
+          name: {{ $i.service | quote }}
+          namespace: {{ $i.namespace | quote }}
+          port: {{ $i.port }}
+{{- end }}
 {{- end }}
