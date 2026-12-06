@@ -7,10 +7,12 @@ One HTTPS listener per reviewed hostname, each with its own cert-manager-issued
 Secret (HTTP-01). cert-manager's gateway-shim turns each listener with a
 hostname and a missing certificateRef into a Certificate; that needs the
 Gateway-level cluster-issuer annotation below. A wildcard listener needs DNS-01,
-which is why it is gated: with wildcardTLS on, the annotation switches to the
-DNS-01 issuer for every listener on this Gateway. The shim creates the wildcard
-listener's Certificate as well, so the chart declares none: a second
-Certificate for the same Secret makes the two re-issue against each other.
+which is why it is gated: with wildcardTLS on, this Gateway carries only the
+wildcard listener with the DNS-01 issuer, and the concrete hostnames move to
+t-<tenant>-hosts with HTTP-01 (rendered at the end of this file). The shim
+creates the wildcard listener's Certificate as well, so the chart declares
+none: a second Certificate for the same Secret makes the two re-issue against
+each other.
 
 allowedRoutes is a namespace selector on 2143.me/tenant=<tenant>: only the
 tenant's own namespaces may attach a route to this Gateway, and a route's
@@ -34,27 +36,8 @@ metadata:
 spec:
   gatewayClassName: {{ .Values.edge.gatewayClass | quote }}
   listeners:
-    {{- range $h := .Values.hostnames }}
-    {{- $slug := include "tenant.hostSlug" $h }}
-    {{- if gt (len $slug) 45 }}
-    {{- fail (printf "tenant: hostname %q is too long for a listener name; shorten it" $h) }}
-    {{- end }}
-    - name: {{ printf "host-%s" $slug | quote }}
-      hostname: {{ $h | quote }}
-      port: {{ $.Values.edge.httpsPort }}
-      protocol: HTTPS
-      tls:
-        mode: Terminate
-        certificateRefs:
-          - group: ""
-            kind: Secret
-            name: {{ printf "%s-tls" $slug | quote }}
-      allowedRoutes:
-        namespaces:
-          from: Selector
-          selector:
-            matchLabels:
-              2143.me/tenant: {{ $.Values.tenant | quote }}
+    {{- if not .Values.wildcardTLS }}
+    {{- include "tenant.hostListeners" . | trim | nindent 4 }}
     {{- end }}
     {{- if .Values.wildcardTLS }}
     - name: wildcard
@@ -74,4 +57,24 @@ spec:
             matchLabels:
               2143.me/tenant: {{ .Values.tenant | quote }}
     {{- end }}
+{{- end }}
+{{- /* On a wildcardTLS tenant the issuer annotation above is DNS-01, which cannot
+   validate a domain outside deSEC. Concrete hostnames get this second Gateway
+   with the HTTP-01 issuer instead; Traefik serves both on httpsPort by SNI, like
+   the registry Gateway. */}}
+{{- if and .Values.wildcardTLS .Values.hostnames }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: {{ include "tenant.hostsGatewayName" . | quote }}
+  namespace: {{ .Values.edge.namespace | quote }}
+  labels:
+    {{- include "tenant.labels" . | nindent 4 }}
+  annotations:
+    cert-manager.io/cluster-issuer: {{ .Values.edge.http01Issuer | quote }}
+spec:
+  gatewayClassName: {{ .Values.edge.gatewayClass | quote }}
+  listeners:
+    {{- include "tenant.hostListeners" . | trim | nindent 4 }}
 {{- end }}

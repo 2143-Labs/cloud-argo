@@ -47,6 +47,22 @@ true, so refuse it rather than silently ignoring it.
 {{- fail "tenant: registry.node: set the node that holds /var/lib/tenant-registry/<tenant>" -}}
 {{- end -}}
 {{- end -}}
+{{- range .Values.hostnames -}}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]*[a-z0-9])?([.][a-z0-9]([a-z0-9-]*[a-z0-9])?)+$" .) -}}
+{{- fail (printf "tenant: hostname %q must be a lowercase DNS name without wildcards" .) -}}
+{{- end -}}
+{{- end -}}
+{{- if and .Values.scaleToZero.hostnames (not (and .Values.scaleToZero.enabled .Values.wildcardTLS)) -}}
+{{- fail "tenant: scaleToZero.hostnames needs scaleToZero.enabled and wildcardTLS" -}}
+{{- end -}}
+{{- range .Values.scaleToZero.hostnames -}}
+{{- if not (has . $.Values.hostnames) -}}
+{{- fail (printf "tenant: scaleToZero.hostnames entry %q must also be in hostnames" .) -}}
+{{- end -}}
+{{- if or (eq . "2143.me") (hasSuffix ".2143.me" .) -}}
+{{- fail (printf "tenant: scaleToZero.hostnames entry %q is under 2143.me; names under <tenant>.<domain> are already covered by the wildcard, and other 2143.me names are platform-owned" .) -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 
 {{- /* Pocket ID group that owns the tenant (no oidc: prefix). */ -}}
@@ -88,11 +104,42 @@ app.kubernetes.io/part-of: 2143-platform
 {{- printf "t-%s" .Values.tenant -}}
 {{- end -}}
 
+{{- /* Gateway for concrete hostnames on a wildcardTLS tenant (HTTP-01 issuer). */ -}}
+{{- define "tenant.hostsGatewayName" -}}
+{{- printf "t-%s-hosts" .Values.tenant -}}
+{{- end -}}
+
 {{- /* Listener and Secret names are derived from the hostname and must stay unique. */ -}}
 {{- define "tenant.hostSlug" -}}
 {{- $h := lower . -}}
 {{- $h = regexReplaceAll "[^a-z0-9]+" $h "-" -}}
 {{- trimSuffix "-" (trimPrefix "-" $h) -}}
+{{- end -}}
+
+{{- /* HTTPS listeners for .Values.hostnames, one per name, own HTTP-01 Secret each. */ -}}
+{{- define "tenant.hostListeners" -}}
+{{- range $h := .Values.hostnames }}
+{{- $slug := include "tenant.hostSlug" $h }}
+{{- if gt (len $slug) 45 }}
+{{- fail (printf "tenant: hostname %q is too long for a listener name; shorten it" $h) }}
+{{- end }}
+- name: {{ printf "host-%s" $slug | quote }}
+  hostname: {{ $h | quote }}
+  port: {{ $.Values.edge.httpsPort }}
+  protocol: HTTPS
+  tls:
+    mode: Terminate
+    certificateRefs:
+      - group: ""
+        kind: Secret
+        name: {{ printf "%s-tls" $slug | quote }}
+  allowedRoutes:
+    namespaces:
+      from: Selector
+      selector:
+        matchLabels:
+          2143.me/tenant: {{ $.Values.tenant | quote }}
+{{- end }}
 {{- end -}}
 
 {{- /* Labels of the platform-run registry (templates/registry.yaml). Never

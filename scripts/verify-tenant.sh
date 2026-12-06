@@ -351,6 +351,21 @@ spec:
 EOF2
   expect_denied "tenant may not route $HIJACK_TENANT's hostname through the interceptor" \
     "one label under" apply -f "$WORK/ir-steal.yaml"
+  cat >"$WORK/ir-custom.yaml" <<EOF2
+apiVersion: http.keda.sh/v1beta1
+kind: InterceptorRoute
+metadata:
+  name: ${PROBE}-custom
+  namespace: $NS_A
+spec:
+  target: {service: x, port: 80}
+  rules:
+    - hosts: ["${PROBE}.example.invalid"]
+  scalingMetric:
+    concurrency: {targetValue: 1}
+EOF2
+  expect_denied "tenant may not route an unlisted custom domain through the interceptor" \
+    "scaleToZero.hostnames" apply -f "$WORK/ir-custom.yaml"
   cat >"$WORK/so-ssrf.yaml" <<EOF2
 apiVersion: keda.sh/v1alpha1
 kind: ScaledObject

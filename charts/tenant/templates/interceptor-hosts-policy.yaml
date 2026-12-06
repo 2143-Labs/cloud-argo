@@ -1,0 +1,62 @@
+{{- include "tenant.validate" . -}}
+{{- /*
+Which hosts this tenant's InterceptorRoutes may claim: one label under
+<tenant>.<domain>, or an entry of scaleToZero.hostnames. The cluster-wide
+platform/policy/tenant-keda-guard.yaml still requires hosts on every rule and
+keeps everyone off other tenants' cloud names and off 2143.me; this policy is
+the per-tenant allow-list for custom domains. Two tenants listing the same
+custom domain is a review error in tenants/*.yaml (it would also clash on the
+Gateway listener); admission cannot see across tenants.
+*/}}
+{{- $name := printf "tenant-%s-interceptorroute-hosts" .Values.tenant }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name | quote }}
+  labels:
+    {{- include "tenant.labels" . | nindent 4 }}
+  annotations:
+    {{- /* Before the root Application (wave 0), so the tenant's first sync
+       cannot create an InterceptorRoute while this policy is still missing. */}}
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["http.keda.sh"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["interceptorroutes"]
+    namespaceSelector:
+      matchLabels:
+        2143.me/tenant: {{ .Values.tenant | quote }}
+  variables:
+    - name: wildcard
+      expression: {{ printf "'^[a-z0-9]([a-z0-9-]*[a-z0-9])?[.]%s[.]%s$'" .Values.tenant (replace "." "[.]" .Values.domain) | quote }}
+    - name: allowed
+      expression: {{ .Values.scaleToZero.hostnames | toJson | quote }}
+  validations:
+    - expression: >-
+        object.spec.?rules.orValue([]).all(r,
+          r.?hosts.orValue([]).all(h,
+            h.matches(variables.wildcard) || h in variables.allowed)) &&
+        object.spec.?staticRoutes.orValue([]).all(s,
+          s.?rules.orValue([]).all(r,
+            r.?hosts.orValue([]).all(h,
+              h.matches(variables.wildcard) || h in variables.allowed)))
+      message: >-
+        every InterceptorRoute host must be one label under
+        <tenant>.cloud.2143.me or listed in this tenant's
+        scaleToZero.hostnames (cloud-argo tenants/<tenant>.yaml)
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name | quote }}
+  labels:
+    {{- include "tenant.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  policyName: {{ $name | quote }}
+  validationActions: [Deny]
