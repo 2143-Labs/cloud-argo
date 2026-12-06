@@ -144,7 +144,8 @@ t-alice-argo    Argo only  platform-owned; Application root, alice's Application
   (`tenant-scaledobject-triggers`). Any other trigger would make the KEDA operator open a
   tenant-chosen connection from outside the tenant's NetworkPolicy.
 - Point an `InterceptorRoute` at another tenant's host: every rule must list hosts, each one
-  label under `<t>.cloud.2143.me` (`tenant-interceptorroute-hosts`). The add-on's routing table
+  label under `<t>.cloud.2143.me` or a custom domain on the tenant's own `scaleToZero.hostnames`
+  (`tenant-interceptorroute-hosts` and `tenant-<t>-interceptorroute-hosts`). The add-on's routing table
   is cluster-wide and detects no duplicates, so an unchecked route could take a hostname that is
   not the tenant's.
 - Generate an Application for a project other than `<t>`, or run an ApplicationSet outside
@@ -451,9 +452,13 @@ wildcard and may lose.
 namespaces labelled `2143.me/tenant`:
 
 - `tenant-interceptorroute-hosts` requires every rule, `staticRoutes` included, to list hosts,
-  each one label under the tenant's own `<t>.cloud.2143.me`. The add-on keeps one routing table
-  for the whole cluster and detects no duplicates (`pkg/routing/tablememory.go`), so an
-  unconstrained route in one namespace could take another tenant's hostname.
+  each one label under the tenant's own `<t>.cloud.2143.me` or an exact name outside `2143.me`.
+  The add-on keeps one routing table for the whole cluster and detects no duplicates
+  (`pkg/routing/tablememory.go`), so an unconstrained route in one namespace could take another
+  tenant's hostname.
+- `tenant-<t>-interceptorroute-hosts`, rendered per tenant by
+  `charts/tenant/templates/interceptor-hosts-policy.yaml`, narrows the names outside `2143.me`
+  to that tenant's `scaleToZero.hostnames`.
 - `tenant-scaledobject-triggers` allows only `cpu`, `memory`, `cron` and `external-push` to
   `keda-add-ons-http-external-scaler.keda:9090`, with no `authenticationRef`. The KEDA operator
   opens the connection a trigger names from namespace `keda`, outside the tenant's NetworkPolicy,

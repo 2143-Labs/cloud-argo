@@ -6,3 +6,7 @@ bandwidth: 250M
 # Private registry at registry.hamfie.cloud.2143.me. Its 5 GiB volume is the
 # dotfiles-platform image on plat-bos (custom.platform.registryTenants).
 registry: {enabled: true, node: plat-bos, size: 5Gi}
+# chisato.moe: SofiaOliva's domain, apex A records at both cloud edge IPs,
+# served by the scale-to-zero site chisato in tenant-hamfie (apps/chisato).
+hostnames: [chisato.moe]
+scaleToZero: {hostnames: [chisato.moe]}

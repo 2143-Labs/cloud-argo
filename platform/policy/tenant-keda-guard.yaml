@@ -8,7 +8,10 @@
 #     wins, then the oldest route, and a route without hosts matches every
 #     host. An InterceptorRoute in one tenant's namespace could therefore take
 #     another tenant's hostname, so every rule must name hosts under the
-#     tenant's own wildcard.
+#     tenant's own wildcard. Custom domains are admitted here only
+#     structurally (an exact lowercase name outside 2143.me); which ones a
+#     tenant owns is decided per tenant by
+#     charts/tenant/templates/interceptor-hosts-policy.yaml.
 #   * The KEDA operator opens the connection a trigger names, from namespace
 #     keda and so from outside the tenant's NetworkPolicies. A tenant-chosen
 #     address (metrics-api, prometheus, external, ...) would let a tenant reach
@@ -43,20 +46,31 @@ spec:
         '^[a-z0-9]([a-z0-9-]*[a-z0-9])?[.]' +
         namespaceObject.metadata.labels['2143.me/tenant'] +
         '[.]cloud[.]2143[.]me$'
+    # An exact lowercase name outside 2143.me: a custom domain. Which custom
+    # domains a tenant may claim is decided per tenant by
+    # tenant-<tenant>-interceptorroute-hosts (charts/tenant).
+    - name: custom
+      expression: >-
+        '^[a-z0-9]([a-z0-9-]*[a-z0-9])?([.][a-z0-9]([a-z0-9-]*[a-z0-9])?)+$'
   validations:
     - expression: >-
         object.spec.?rules.orValue([]).size() > 0 &&
         object.spec.rules.all(r,
           r.?hosts.orValue([]).size() > 0 &&
-          r.hosts.all(h, h.matches(variables.host))) &&
+          r.hosts.all(h, h.matches(variables.host) ||
+            (h.matches(variables.custom) && h != '2143.me' &&
+             !h.endsWith('.2143.me')))) &&
         object.spec.?staticRoutes.orValue([]).all(s,
           s.rules.size() > 0 &&
           s.rules.all(r,
             r.?hosts.orValue([]).size() > 0 &&
-            r.hosts.all(h, h.matches(variables.host))))
+            r.hosts.all(h, h.matches(variables.host) ||
+              (h.matches(variables.custom) && h != '2143.me' &&
+               !h.endsWith('.2143.me')))))
       message: >-
         every InterceptorRoute rule must list hosts, each one label under
-        <tenant>.cloud.2143.me
+        <tenant>.cloud.2143.me or a custom domain outside 2143.me that the
+        tenant's scaleToZero.hostnames allows
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
