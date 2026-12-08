@@ -77,6 +77,17 @@ server:
           }
         }
 
+        # Finding M4. Declared in HCL, not by API: OpenBao 2.3.2 and later refuse
+        # `bao audit enable` unless the server sets unsafe_allow_api_audit_creation
+        # (default false, CVE-2025-54997). `file` with file_path "stdout" streams
+        # to the pod's stdout, so the failure mode is bounded: no PVC to fill, and
+        # the records land in the container log that Loki already collects.
+        audit "file" "to-stdout" {
+          options {
+            file_path = "stdout"
+          }
+        }
+
         # The per-pod DNS names are in the server certificate, so raft verifies
         # peers against the same CA rather than skipping TLS.
         storage "raft" {
