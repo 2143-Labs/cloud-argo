@@ -25,6 +25,10 @@ spec:
     - https://projectcapsule.github.io/charts
     # KEDA and its HTTP add-on (apps/keda.yaml, apps/keda-http-addon.yaml).
     - https://kedacore.github.io/charts
+    # Platform observability charts (apps/kube-state-metrics.yaml,
+    # apps/alloy.yaml). node-exporter is a plain manifest.
+    - https://prometheus-community.github.io/helm-charts
+    - https://grafana.github.io/helm-charts
   destinations:
     - server: https://kubernetes.default.svc
       namespace: "*"
