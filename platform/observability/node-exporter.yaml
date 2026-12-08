@@ -1,8 +1,11 @@
 # node-exporter on every voter, including plat-home (the only source of
 # per-node CPU/RAM/disk for the status gallery). hostNetwork is how it listens
 # on the node's 10.98.1.x identity; the NixOS firewall, not a listener
-# address, decides who can reach 9100. The container is non-root and mounts
+# address, decides who can reach 9101. The container is non-root and mounts
 # /proc, /sys and / read-only.
+#
+# Port 9101, not 9100: Traefik already binds 127.0.0.1:9100 on the cloud
+# voters, and a hostNetwork pod with hostPort 9100 is rejected by the scheduler.
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -35,7 +38,7 @@ spec:
             - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|run|var/lib/kubelet/.+)$
           ports:
             - name: metrics
-              containerPort: 9100
+              containerPort: 9101
               protocol: TCP
           securityContext:
             runAsNonRoot: true
@@ -91,6 +94,6 @@ spec:
     app.kubernetes.io/name: node-exporter
   ports:
     - name: metrics
-      port: 9100
+      port: 9101
       targetPort: metrics
       protocol: TCP

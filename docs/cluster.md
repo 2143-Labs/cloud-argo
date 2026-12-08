@@ -155,8 +155,8 @@ no platform Grafana or Mimir here.
   every node and the namespace NetworkPolicies. `kube-state-metrics` (2) runs
   one replica with only the `nodes` collector. `alloy` (3) is a single-replica
   Deployment on a cloud node that scrapes all three node-exporters and KSM.
-- `node-exporter` listens on the node's `wg-plat` address at 9100. Its pod is
-  `hostNetwork`, so the NixOS firewall is the real boundary: dotfiles opens 9100
+- `node-exporter` listens on the node's `wg-plat` address at 9101. Its pod is
+  `hostNetwork`, so the NixOS firewall is the real boundary: dotfiles opens 9101
   only on `cni0`, `wg-plat` and `wg-home`; the public and home-LAN interfaces
   never see it. The namespace NetworkPolicies narrow Alloy/KSM egress and KSM
   ingress but do not apply to the hostNetwork exporter.
@@ -164,12 +164,12 @@ no platform Grafana or Mimir here.
   `plat-bos` `.11`, `plat-nyc` `.12`, UDP 51821. pite dials the two voters and
   keeps the mapping open. `plat-home` has no `wg-home` interface: the home LAN
   does not pass new UDP in either direction, so the single cloud Alloy scrapes
-  its node-exporter over `wg-plat` instead. Only 9100 (node-exporter) and 8080
+  its node-exporter over `wg-plat` instead. Only 9101 (node-exporter) and 8080
   (the pite Mimir proxy) cross `wg-home`.
 - The Alloy remote-writes to `http://10.97.0.1:8080/api/v1/push` with
   `cluster="platform"` as an external label. pite's `socat` forwards that to
   `192.168.6.23:8080`; the home Mimir policy admits pite (`192.168.5.9/32`).
-- pite blackbox-probes `10.97.0.11:9100` and `.12`; `PlatformTunnelDown` fires
+- pite blackbox-probes `10.97.0.11:9101` and `.12`; `PlatformTunnelDown` fires
   after 15 minutes of failure, and `BlackboxProbeFailed` skips the platform
   probes so the two alerts do not duplicate. `plat-home` has no direct probe;
   its health comes from the Alloy scrape and the KSM Ready condition.

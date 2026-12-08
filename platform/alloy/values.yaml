@@ -34,7 +34,7 @@ alloy:
         rule {
           source_labels = ["__meta_kubernetes_node_address_InternalIP"]
           regex         = "(.+)"
-          replacement   = "$1:9100"
+          replacement   = "$1:9101"
           target_label  = "__address__"
         }
       }
