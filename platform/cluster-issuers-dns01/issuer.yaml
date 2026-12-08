@@ -13,6 +13,12 @@
 # selector, so this issuer refuses to solve anything outside that zone instead
 # of quietly creating a record in a zone nobody reviewed.
 #
+# cnameStrategy: Follow is what keeps that zone usable: while cloud.2143.me is
+# served by the edge cloud-dns DaemonSet, deSEC remains authoritative only for
+# the parent 2143.me, and each tenant's challenge name is a CNAME out of the
+# child zone into _acme-challenge.<t>.acme.2143.me. Following the CNAME writes
+# the TXT where the parent zone can actually serve it.
+#
 # Account keys are separate from the HTTP-01 issuers': an ACME account is tied
 # to one directory and one key, and sharing would couple two issuance paths.
 apiVersion: cert-manager.io/v1
@@ -27,6 +33,12 @@ spec:
       name: letsencrypt-dns01-account-key
     solvers:
       - dns01:
+          # Follow the CNAME at _acme-challenge.<t>.cloud.2143.me, which points
+          # into _acme-challenge.<t>.acme.2143.me at deSEC. The delegation cut
+          # sits at cloud.2143.me and deSEC serves only the parent zone, so
+          # without Follow the webhook would write the TXT below the cut where
+          # Let's Encrypt's resolvers never see it.
+          cnameStrategy: Follow
           webhook:
             # Must equal groupName in the webhook's values
             # (apps/desec-webhook.yaml) and in its APIService name.
@@ -54,6 +66,12 @@ spec:
       name: letsencrypt-staging-dns01-account-key
     solvers:
       - dns01:
+          # Follow the CNAME at _acme-challenge.<t>.cloud.2143.me, which points
+          # into _acme-challenge.<t>.acme.2143.me at deSEC. The delegation cut
+          # sits at cloud.2143.me and deSEC serves only the parent zone, so
+          # without Follow the webhook would write the TXT below the cut where
+          # Let's Encrypt's resolvers never see it.
+          cnameStrategy: Follow
           webhook:
             groupName: acme.2143.me
             solverName: desec
