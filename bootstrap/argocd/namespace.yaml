@@ -4,7 +4,10 @@ metadata:
   name: argocd
   labels:
     app.kubernetes.io/part-of: argocd
-    # baseline, not restricted: Argo CD v3.5.2's own manifests do not set a full
-    # restricted profile (seccomp/caps) on every component. Baseline still bans
-    # host namespaces and privileged containers, which is what matters here.
-    pod-security.kubernetes.io/enforce: baseline
+    # restricted: every Argo CD component here satisfies it, and this is the
+    # namespace that holds the repo-server (which runs Helm and Kustomize on
+    # untrusted charts) and the controller (which syncs every application).
+    # Proven by recreating a pod after the change; if a future bump ships a
+    # component that violates it, that is a finding, not a label to lower.
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
