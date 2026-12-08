@@ -26,3 +26,6 @@ same Applications that serve traffic.
 | Python (registry cleaner sidecar) | `gcr.io/distroless/python3-debian13:nonroot@sha256:72de1dda9d4c52c370e2ef2d93c28e3e1a8193c92058b7dfa42bace38a83d114` (index; Python 3.13, user 65532) | https://gcr.io/v2/distroless/python3-debian13/manifests/nonroot (registry API, checked 2026-12-02) |
 | KEDA | chart 2.21.1 / app 2.21.1 | https://kedacore.github.io/charts |
 | KEDA HTTP add-on | chart 0.16.0 / app 0.16.0 | https://kedacore.github.io/charts |
+| node-exporter | image `quay.io/prometheus/node-exporter:v1.13.1` | https://github.com/prometheus/node-exporter/releases/tag/v1.13.1 |
+| kube-state-metrics | chart 9.1.1 / app 2.20.0 | https://prometheus-community.github.io/helm-charts |
+| Alloy | chart 1.16.0 / app v1.22.0 | https://grafana.github.io/helm-charts |
