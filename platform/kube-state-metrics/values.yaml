@@ -1,0 +1,4 @@
+# Only the node collector: the status page needs Ready and node identity, not
+# workload state. Reducing collectors keeps the scrape and the series small.
+collectors:
+  - nodes

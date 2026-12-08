@@ -30,6 +30,7 @@ cannot move all three voters to a new minor at once.
 |Network|Range|What uses it|
 |---|---|---|
 |`wg-plat` mesh|`10.98.1.0/24`, `fd00:98::/64`, UDP 51820|etcd, the API, the kubelet and flannel VXLAN (both address families). No cluster port listens on a public interface.|
+|`wg-home`|`10.97.0.0/24`, UDP 51821|Only node-exporter scrapes and the Alloy→home-Mimir push. pite is `10.97.0.1`; the voters are `.11`, `.12`, `.13`.|
 |Pods|`10.42.0.0/16`, `fd42:42:42::/56` (one `/24` and one `/64` per node)|flannel VXLAN over `wg-plat`|
 |Services|`10.43.0.0/16`, `fd42:42:43::/112`|`kube-dns` is `10.43.0.10` and `fd42:42:43::a`|
 |Cloud tailnet|`100.64.0.0/10`, `fd7a:115c:a1e0::/48`|headscale at `net.cloud.2143.me`. The only way friends reach the API, either directly on 6443 or through capsule-proxy on 30901.|
@@ -47,6 +48,7 @@ of 25 s, and the cloud nodes learn its endpoint from that.
 |TCP 22|all|SSH, key-only, for deploys|
 |TCP 80, 443|`plat-bos`, `plat-nyc`|host nginx, the public edge|
 |UDP 51820|`plat-bos`, `plat-nyc`|`wg-plat`; WireGuard ignores anyone it has no key for|
+|UDP 51821|`plat-bos`, `plat-nyc`|`wg-home`; pite dials them, and WireGuard ignores anyone it has no key for|
 |UDP 41641|`plat-bos`, `plat-nyc`|tailscale direct paths|
 
 The API (6443) answers only on `wg-plat`, on `tailscale0`, and on `plat-home`'s LAN address
@@ -130,8 +132,9 @@ Argo CD syncs `apps/` from the `root` Application. Waves run in order:
 |-3|`external-secrets`|
 |-2, -1|`cnpg`, `cnpg-barman-plugin`|
 |0|`argocd-sso`, `openbao-route`|
-|1|`desec-webhook`, `headscale`, `openbao-snapshots`|
-|2|`cluster-issuers-dns01`|
+|1|`desec-webhook`, `headscale`, `openbao-snapshots`, `observability`|
+|2|`cluster-issuers-dns01`, `kube-state-metrics`|
+|3|`alloy`|
 |5|`whoami`, `tenants` (ApplicationSet: one `tenant-<name>` per `tenants/*.yaml`)|
 
 Capsule and capsule-proxy run on the cloud nodes. Capsule owns tenant namespaces: a tenant creates
@@ -142,6 +145,33 @@ their own namespaces. [tenancy.md](tenancy.md) has the model.
 
 Only namespaces labelled `2143.me/home-allowed=true` may tolerate the home taint. OpenBao is one: it
 runs a raft voter on every node, `plat-home` included. Everything else runs on the cloud nodes.
+
+## Observability
+
+The platform cluster sends only node-level metrics to the home Mimir; there is
+no platform Grafana or Mimir here.
+
+- `observability` (wave 1) creates the namespace, a `node-exporter` DaemonSet on
+  every voter and the namespace NetworkPolicies. `kube-state-metrics` (2) runs
+  one replica with only the `nodes` collector. `alloy` (3) is a DaemonSet that
+  scrapes both and remote-writes.
+- `node-exporter` listens on the node's `wg-plat` address at 9100. Its pod is
+  `hostNetwork`, so the NixOS firewall is the real boundary: dotfiles opens 9100
+  only on `cni0`, `wg-plat` and `wg-home`; the public and home-LAN interfaces
+  never see it. The namespace NetworkPolicies narrow Alloy/KSM egress and KSM
+  ingress but do not apply to the hostNetwork exporter.
+- `wg-home`: pite is `10.97.0.1`; the voters are `10.97.0.11`–`10.97.0.13` on
+  UDP 51821. pite dials the two cloud voters; `plat-home` dials pite at
+  `192.168.5.9:51821`. Only 9100 (node-exporter) and 8080 (the pite Mimir proxy)
+  cross it.
+- Alloy remote-writes to `http://10.97.0.1:8080/api/v1/push` with
+  `cluster="platform"` as an external label. pite's `socat` forwards that to
+  `192.168.6.23:8080`; the home Mimir policy admits pite (`192.168.5.9/32`).
+- pite blackbox-probes `10.97.0.11:9100`, `.12`, `.13`; `PlatformTunnelDown`
+  fires after 15 minutes of failure, and `BlackboxProbeFailed` skips the platform
+  probes so the two alerts do not duplicate.
+- The series are node-exporter and `kube_node_status_condition` only; no tenant
+  workload or platform application metrics leave the cluster.
 
 ## Storage
 
@@ -253,6 +283,7 @@ These are invariants. Breaking one needs a written reason in the change that doe
 |Node definitions, WireGuard, k3s flags, edge nginx, gVisor, API OIDC, tailnet client, seal key|dotfiles `nixos/platform/` (`nodes.nix` holds every per-node fact)|
 |Home VM 150|`bigp-tofu/platform`|
 |Everything in Kubernetes|this repository: `apps/`, `platform/`, `charts/tenant/`, `tenants/`|
+|Platform observability|`platform/observability/`, `platform/kube-state-metrics/`, `platform/alloy/`; `wg-home` in dotfiles `nixos/platform/`|
 |OpenBao procedures|[openbao.md](openbao.md)|
 |Tenant procedures|[tenancy.md](tenancy.md)|
 |Component bring-up record and rollbacks|[enable-later.md](enable-later.md)|

@@ -1,0 +1,10 @@
+# PSA privileged: node-exporter needs hostNetwork/hostPID. Its pods still run
+# non-root with no added capabilities; the namespace label only admits them.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: observability
+  labels:
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/audit: privileged
+    pod-security.kubernetes.io/warn: privileged

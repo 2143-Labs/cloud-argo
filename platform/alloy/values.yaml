@@ -1,0 +1,69 @@
+# One Alloy on each voter. It scrapes node-exporter on the node's wg-plat
+# identity and the single KSM, then remote-writes to the home Mimir through
+# pite's wg-home proxy. The cluster="platform" external label keeps these
+# series separate from the home cluster, which has no cluster label.
+controller:
+  type: daemonset
+  tolerations:
+    - operator: Exists
+alloy:
+  configMap:
+    create: true
+    content: |
+      discovery.kubernetes "nodes" {
+        role = "node"
+      }
+
+      discovery.relabel "node_exporter" {
+        targets = discovery.kubernetes.nodes.targets
+        rule {
+          source_labels = ["__meta_kubernetes_node_name"]
+          target_label  = "node"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_node_label_2143_me_provider"]
+          target_label  = "provider"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_node_label_2143_me_site"]
+          target_label  = "site"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_node_address_InternalIP"]
+          regex         = "(.+)"
+          replacement   = "$1:9100"
+          target_label  = "__address__"
+        }
+      }
+
+      prometheus.scrape "node_exporter" {
+        targets         = discovery.relabel.node_exporter.output
+        job_name        = "node-exporter"
+        scrape_interval = "30s"
+        forward_to      = [prometheus.remote_write.mimir.receiver]
+      }
+
+      prometheus.scrape "kube_state_metrics" {
+        targets         = [{ __address__ = "kube-state-metrics.observability.svc:8080" }]
+        job_name        = "kube-state-metrics"
+        scrape_interval = "30s"
+        forward_to      = [prometheus.remote_write.mimir.receiver]
+      }
+
+      prometheus.remote_write "mimir" {
+        endpoint {
+          url = "http://10.97.0.1:8080/api/v1/push"
+          headers = {
+            "X-Scope-OrgID" = "anonymous",
+          }
+          // node-exporter has no histograms today; this keeps a future
+          // collector from adding bucket series nothing reads.
+          write_relabel_config {
+            source_labels = ["__name__", "job"]
+            separator     = ";"
+            regex         = ".*_bucket;node-exporter"
+            action        = "drop"
+          }
+        }
+        external_labels = { cluster = "platform" }
+      }
