@@ -10,6 +10,11 @@ metadata:
     app.kubernetes.io/name: argocd-cm
     app.kubernetes.io/part-of: argocd
 data:
+  # M10: no remote values files. Every Application here reads its valueFiles
+  # from its own git source through a $values ref (apps/*.yaml), so an empty
+  # scheme list removes an exfiltration and supply-chain path without breaking
+  # anything. Argo CD v3.5.2 refuses http(s) valueFiles when this is empty.
+  helm.valuesFileSchemes: ""
   # Public URL, served by the SSO-gated route (apps/argocd-sso.yaml).
   url: https://argo.cloud.2143.me
   # Local admin is off: login is Pocket ID only (client cloud-argocd; the

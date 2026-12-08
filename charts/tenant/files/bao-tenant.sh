@@ -294,7 +294,8 @@ bao write auth/oidc/role/tenant - >/dev/null <<ROLE
     "http://localhost:8250/oidc/callback"
   ],
   "token_policies": ["tenant-admin"],
-  "token_ttl": "1h"
+  "token_ttl": "1h",
+  "token_max_ttl": "1h"
 }
 ROLE
 say "auth oidc/role/tenant: written (group ${GROUP} -> tenant-admin)"

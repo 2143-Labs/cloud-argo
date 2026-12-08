@@ -13,3 +13,10 @@ metadata:
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
   labels:
     2143.me/home-allowed: "true"
+    # PSA privileged, warn baseline: OpenBao's static-seal + raft agents need
+    # the capabilities and host paths of the upstream chart, but baseline-level
+    # warnings still surface anything that would be refused there.
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/warn: baseline
+    pod-security.kubernetes.io/warn-version: latest
