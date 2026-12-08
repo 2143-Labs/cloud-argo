@@ -15,6 +15,22 @@ spec:
   hostnames:
     - whoami.cloud.2143.me
   rules:
-    - backendRefs:
+    # GET and HEAD only. traefik/whoami v1.12.0 (healthHandler in app.go) stores
+    # any status code POSTed as a JSON integer to /health and serves it to every
+    # later request, including the pods' own readiness and liveness probes
+    # (deployment.yaml), so one anonymous POST can fail both replicas. A public
+    # smoke test needs no other method. Traefik v3.8 advertises
+    # HTTPRouteMethodMatching; kubelet probes hit the pod IP and never pass
+    # through this route.
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+          method: GET
+        - path:
+            type: PathPrefix
+            value: /
+          method: HEAD
+      backendRefs:
         - name: whoami
           port: 80
