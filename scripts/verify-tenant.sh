@@ -510,6 +510,34 @@ restricted_pod "${PROBE}-prio" "  priorityClassName: system-node-critical" > "$W
 expect_denied "pod using the system-node-critical PriorityClass is refused" "priorityClassName" \
   apply -f "$WORK/prio.yaml"
 
+# 7c. The bandwidth label is the platform's: a tenant namespace that supplies
+# 2143.me/bandwidth would have platform/policy/tenant-bandwidth.yaml stamp that
+# value onto every pod in it. Tenant charts carry a ValidatingAdmissionPolicy
+# that refuses a value other than the tenant file's. Tenants WITH a bandwidth
+# are first overwritten by the mutating policy, so the create is admitted with
+# the platform value instead - assert that too, rather than expecting a denial.
+cat > "$WORK/ns-bandwidth.yaml" <<EOF
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: t-${TENANT}-bwprobe
+  labels:
+    2143.me/bandwidth: 999G
+EOF
+want_bw="$(kc get namespace "$NS_A" -o jsonpath='{.metadata.labels.2143\.me/bandwidth}' 2>/dev/null || true)"
+if [ -z "$want_bw" ]; then
+  expect_denied "tenant namespace carrying its own 2143.me/bandwidth is refused" "2143.me/bandwidth" \
+    create --dry-run=server -f "$WORK/ns-bandwidth.yaml"
+else
+  got_bw="$(as_tenant create --dry-run=server -f "$WORK/ns-bandwidth.yaml" \
+    -o jsonpath='{.metadata.labels.2143\.me/bandwidth}' 2>&1 || true)"
+  if [ "$got_bw" = "$want_bw" ]; then
+    ok "tenant namespace 2143.me/bandwidth=999G is overwritten to the platform value $want_bw"
+  else
+    bad "tenant namespace 2143.me/bandwidth=999G was not overwritten to $want_bw (got: $got_bw)"
+  fi
+fi
+
 sel="$(kc -n "$NS_A" get pod "${PROBE}-rc" -o jsonpath='{.spec.nodeSelector}' 2>/dev/null)"
 if printf '%s' "$sel" | grep -qF '"2143.me/site":"cloud"'; then
   ok "tenant pod is pinned to 2143.me/site=cloud"
@@ -717,6 +745,25 @@ else
     ok "tenant pod cannot reach a node's kubelet (10.98.1.11:10250)"
   fi
 
+  # The edges' public addresses: kube-api and kubelet must be unreachable, but
+  # public HTTPS must still work, or tenant pods lose access to the sites the
+  # edges serve (charts/tenant/templates/baseline.yaml allows 80/443 only).
+  for target in "2.25.220.79 10250" "31.132.60.154 6443"; do
+    set -- $target
+    if connected "$1" "$2"; then
+      bad "tenant pod can reach edge $1:$2"
+    else
+      ok "tenant pod cannot reach edge $1:$2"
+    fi
+  done
+  for ip in 2.25.220.79 31.132.60.154; do
+    if connected "$ip" 443; then
+      ok "tenant pod can reach public HTTPS on edge $ip:443"
+    else
+      bad "tenant pod cannot reach public HTTPS on edge $ip:443 (the egress allow rule is missing)"
+    fi
+  done
+
   ob_ip="$(kc -n openbao get pods -o jsonpath='{.items[0].status.podIP}' 2>/dev/null || true)"
   if [ -z "$ob_ip" ]; then
     skip "OpenBao pod address not available for the cross-namespace check"
@@ -781,6 +828,59 @@ else
   fi
 
   repo="$(kc -n argocd get appproject "$TENANT" -o jsonpath='{.spec.sourceRepos[0]}')"
+
+  # The tenant-<tenant>-applicationset-sources policy: a pullRequest generator
+  # may only name this tenant's repositories, with appSecretName github-app-<owner>.
+  # Both probes are server dry-runs, so nothing is created and nothing polls
+  # GitHub.
+  cat > "$WORK/appset-deny.yaml" <<EOF
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: ${PROBE}-deny
+  namespace: $ARGO_NS
+spec:
+  generators:
+    - pullRequest:
+        github:
+          owner: 2143-Labs
+          repo: argo
+          appSecretName: github-app-2143-labs
+  template:
+    metadata: {name: x}
+    spec:
+      project: $TENANT
+      source: {repoURL: "$repo", targetRevision: main, path: .}
+      destination: {server: https://kubernetes.default.svc, namespace: "$NS_A"}
+EOF
+  expect_denied "ApplicationSet naming a foreign repository is refused" "applicationset-sources" \
+    create --dry-run=server -f "$WORK/appset-deny.yaml"
+
+  cat > "$WORK/appset-allow.yaml" <<EOF
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: ${PROBE}-allow
+  namespace: $ARGO_NS
+spec:
+  generators:
+    - pullRequest:
+        github:
+          owner: 2143-Labs
+          repo: tenant-$TENANT
+          appSecretName: github-app-2143-labs
+  template:
+    metadata: {name: x}
+    spec:
+      project: $TENANT
+      source: {repoURL: "$repo", targetRevision: main, path: .}
+      destination: {server: https://kubernetes.default.svc, namespace: "$NS_A"}
+EOF
+  if out="$(as_tenant create --dry-run=server -f "$WORK/appset-allow.yaml" 2>&1)"; then
+    ok "ApplicationSet naming the tenant's own repository is admitted (dry-run)"
+  else
+    bad "ApplicationSet naming the tenant's own repository was refused: $out"
+  fi
   cat > "$WORK/argocd-app.yaml" <<EOF
 apiVersion: argoproj.io/v1alpha1
 kind: Application

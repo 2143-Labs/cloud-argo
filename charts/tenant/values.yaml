@@ -23,6 +23,11 @@ oidcGroup: ""
 # repositories.
 repos: []
 
+# Reviewed third-party repositories (owner/repo) whose pull requests this
+# tenant's ApplicationSets may generate from, for previews of someone else's
+# repository. Admitted by the tenant-<tenant>-applicationset-sources policy.
+previewRepos: []
+
 # The friend's GitHub username. The home reconciler gives it push on the
 # tenant repository; the chart only validates its shape.
 github: ""
@@ -44,24 +49,25 @@ size: small
 # staying under the quota). Values are strings, as the API requires.
 # limitsCpu/limitsMemory cap the sum of container limits, which is what stops a
 # tenant from declaring a 1-core request with a 64-core limit.
+# Also in charts/tenant/platform-values.yaml, which wins - edit both
 sizes:
   small:
-    quota: {cpu: "1", memory: 2Gi, limitsCpu: "3", limitsMemory: 3Gi, storage: 10Gi, pvcs: "4", pods: "15", services: "10", deployments: "15", statefulsets: "5", jobs: "15", cronjobs: "5", configmaps: "40", secrets: "40"}
+    quota: {cpu: "1", memory: 2Gi, limitsCpu: "3", limitsMemory: 3Gi, storage: 10Gi, ephemeralStorage: 2Gi, pvcs: "4", pods: "15", services: "10", deployments: "15", statefulsets: "5", jobs: "15", cronjobs: "5", configmaps: "40", secrets: "40"}
     limitRange:
       default: {cpu: 250m, memory: 256Mi}
-      defaultRequest: {cpu: 50m, memory: 64Mi}
+      defaultRequest: {cpu: 50m, memory: 64Mi, ephemeral-storage: 128Mi}
       max: {cpu: "2", memory: 2Gi}
   medium:
-    quota: {cpu: "2", memory: 4Gi, limitsCpu: "4", limitsMemory: 8Gi, storage: 20Gi, pvcs: "4", pods: "30", services: "10", deployments: "20", statefulsets: "5", jobs: "20", cronjobs: "5", configmaps: "50", secrets: "50"}
+    quota: {cpu: "2", memory: 4Gi, limitsCpu: "4", limitsMemory: 8Gi, storage: 20Gi, ephemeralStorage: 4Gi, pvcs: "4", pods: "30", services: "10", deployments: "20", statefulsets: "5", jobs: "20", cronjobs: "5", configmaps: "50", secrets: "50"}
     limitRange:
       default: {cpu: 500m, memory: 512Mi}
-      defaultRequest: {cpu: 100m, memory: 128Mi}
+      defaultRequest: {cpu: 100m, memory: 128Mi, ephemeral-storage: 128Mi}
       max: {cpu: "2", memory: 2Gi}
   large:
-    quota: {cpu: "6", memory: 8Gi, limitsCpu: "8", limitsMemory: 12Gi, storage: 20Gi, pvcs: "6", pods: "40", services: "20", deployments: "20", statefulsets: "10", jobs: "20", cronjobs: "10", configmaps: "50", secrets: "50"}
+    quota: {cpu: "6", memory: 8Gi, limitsCpu: "8", limitsMemory: 12Gi, storage: 20Gi, ephemeralStorage: 8Gi, pvcs: "6", pods: "40", services: "20", deployments: "20", statefulsets: "10", jobs: "20", cronjobs: "10", configmaps: "50", secrets: "50"}
     limitRange:
       default: {cpu: 500m, memory: 512Mi}
-      defaultRequest: {cpu: 100m, memory: 128Mi}
+      defaultRequest: {cpu: 100m, memory: 128Mi, ephemeral-storage: 128Mi}
       # plat-bos has 4 allocatable CPUs, so no container can use more than that.
       max: {cpu: "4", memory: 8Gi}
 
@@ -69,6 +75,7 @@ sizes:
 quota: {}
 limitRange: {}
 
+# Also in charts/tenant/platform-values.yaml, which wins - edit both
 # Informational. gVisor is applied to every pod in a namespace labelled
 # 2143.me/tenant by the cluster-wide MutatingAdmissionPolicy in
 # platform/policy/, so a tenant cannot opt out; the chart refuses any other
@@ -144,14 +151,17 @@ scaleToZero:
   # HTTP-01. Names under <tenant>.<domain> need no entry; the wildcard
   # already covers them.
   hostnames: []
+# Also in charts/tenant/platform-values.yaml, which wins - edit both
   interceptor:
     namespace: keda
     service: keda-add-ons-http-interceptor-proxy
     port: 8080
 
+# Also in charts/tenant/platform-values.yaml, which wins - edit both
 # Base domain for the wildcard listener.
 domain: cloud.2143.me
 
+# Also in charts/tenant/platform-values.yaml, which wins - edit both
 edge:
   # Namespace of the shared Traefik install; the tenant Gateway lives here so a
   # tenant cannot edit its own ingress path.
@@ -192,6 +202,7 @@ edge:
   http01Issuer: letsencrypt-http01
   dns01Issuer: letsencrypt-dns01
 
+# Also in charts/tenant/platform-values.yaml, which wins - edit both
 # OpenBao namespace and path the tenant's SecretStores read.
 openbao:
   server: https://openbao-active.openbao.svc:8200
@@ -236,6 +247,7 @@ openbao:
     caSecret: openbao-ca
     oidcClientId: 7ed0ae9d-184b-4f8d-9297-95bfd63bd744   # cloud-openbao, public
 
+# Also in charts/tenant/platform-values.yaml, which wins - edit both
 argo:
   # Argo CD control-plane namespace and the AppProject generated Applications
   # use (the tenants ApplicationSet is project platform).

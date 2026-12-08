@@ -13,14 +13,20 @@ bad values file fails the render instead of creating a half-built tenant.
 {{- if gt (len .Values.tenant) 30 -}}
 {{- fail "tenant: keep .Values.tenant to 30 characters or fewer; namespace names are t-<tenant>-<name>" -}}
 {{- end -}}
+{{- if has .Values.tenant (list "argo" "bao" "net" "whoami" "kube" "ts" "acme" "ns1" "ns2" "www" "members") -}}
+{{- fail (printf "tenant: %q is reserved (platform hostname under cloud.2143.me or shared member group)" .Values.tenant) -}}
+{{- end -}}
 {{- if not (hasKey .Values.sizes .Values.size) -}}
 {{- fail (printf "tenant: size %q must be one of %s" .Values.size (keys .Values.sizes | sortAlpha | join ", ")) -}}
 {{- end -}}
-{{- if eq (include "tenant.group" .) "tenant-members" -}}
-{{- fail "tenant: oidcGroup must not be tenant-members; that group is every tenant's members, maintained by the home cloud-tenants reconciler" -}}
+{{- if not (regexMatch (printf "^tenant-%s(-admin)?$" .Values.tenant) (include "tenant.group" .)) -}}
+{{- fail (printf "tenant: oidcGroup %q must be tenant-%s-admin (or tenant-%s); a group shared with anyone else would hand them this tenant's RBAC" (include "tenant.group" .) .Values.tenant .Values.tenant) -}}
 {{- end -}}
-{{- if and .Values.github (not (regexMatch "^[A-Za-z0-9-]{1,39}$" .Values.github)) -}}
-{{- fail (printf "tenant: github %q must be a GitHub username (letters, digits, hyphens, at most 39)" .Values.github) -}}
+{{- $gh := ternary .Values.github (list .Values.github) (kindIs "slice" .Values.github) -}}
+{{- range $gh -}}
+{{- if and . (not (regexMatch "^[A-Za-z0-9-]{1,39}$" .)) -}}
+{{- fail (printf "tenant: github %q must be a GitHub username (letters, digits, hyphens, at most 39)" .) -}}
+{{- end -}}
 {{- end -}}
 {{- if .Values.homeAllowed -}}
 {{- /*
@@ -50,6 +56,9 @@ true, so refuse it rather than silently ignoring it.
 {{- range .Values.hostnames -}}
 {{- if not (regexMatch "^[a-z0-9]([a-z0-9-]*[a-z0-9])?([.][a-z0-9]([a-z0-9-]*[a-z0-9])?)+$" .) -}}
 {{- fail (printf "tenant: hostname %q must be a lowercase DNS name without wildcards" .) -}}
+{{- end -}}
+{{- if and (or (eq . "2143.me") (hasSuffix ".2143.me" .)) (not (hasSuffix (printf ".%s.%s" $.Values.tenant $.Values.domain) .)) -}}
+{{- fail (printf "tenant: hostname %q is under 2143.me but not under %s.%s; platform names (argo, bao, net, whoami, ...) and other tenants' names are reserved" . $.Values.tenant $.Values.domain) -}}
 {{- end -}}
 {{- end -}}
 {{- if and .Values.scaleToZero.hostnames (not (and .Values.scaleToZero.enabled .Values.wildcardTLS)) -}}
