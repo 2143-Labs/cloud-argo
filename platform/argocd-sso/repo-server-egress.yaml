@@ -1,0 +1,62 @@
+# argocd-repo-server egress.
+#
+# The repo-server clones every repository and runs Helm and Kustomize on the
+# result, so it is the component most exposed to hostile content: a chart
+# template or a Kustomize plugin that runs during rendering runs here. Without a
+# policy it can reach the API, OpenBao, the kubelets, the tailnet, the home LAN
+# and the edges' public addresses.
+#
+# It needs exactly: cluster DNS, the Argo CD redis (its cache and the manifest
+# and git caches), and 443 to whatever git or Helm repository an Application
+# names. The internet rule excludes every private, mesh and edge-host range.
+#
+# IPv6 uses 2000::/3 with no excepts: kube-router expands ::/0 into 2000::/3
+# plus fd00::/8, so an except of fd00::/8 collides in the ipset restore and
+# leaves the whole policy unapplied.
+#
+# PolicyTypes is Egress only: the controller and the API server call *into*
+# the repo-server (gRPC, health checks) and must keep working.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: argocd-repo-server-egress
+  namespace: argocd
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: argocd-repo-server
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: argocd-redis
+      ports:
+        - port: 6379
+          protocol: TCP
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 100.64.0.0/10
+              - 169.254.0.0/16
+              - 2.25.220.79/32      # plat-bos public IPv4
+              - 31.132.60.154/32    # plat-nyc public IPv4
+    - to:
+        - ipBlock:
+            cidr: 2000::/3
