@@ -1,0 +1,36 @@
+# The two built-in PriorityClasses are for components the node cannot run
+# without. A tenant pod at system-node-critical (2000001000) would preempt
+# platform pods and survive node-pressure eviction ahead of them. No tenant
+# workload uses a priorityClassName today. priorityClassName is immutable, so
+# CREATE is enough.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tenant-no-system-priority
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+    namespaceSelector:
+      matchExpressions:
+        - key: 2143.me/tenant
+          operator: Exists
+  validations:
+    - expression: >-
+        !has(object.spec.priorityClassName) ||
+        !object.spec.priorityClassName.startsWith('system-')
+      message: >-
+        tenant pods may not use the system-* PriorityClasses
+        (priorityClassName); they are reserved for node-critical components
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tenant-no-system-priority
+spec:
+  policyName: tenant-no-system-priority
+  validationActions: [Deny]

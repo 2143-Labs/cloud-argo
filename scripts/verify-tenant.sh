@@ -504,6 +504,12 @@ restricted_pod "${PROBE}-nodename" "  nodeName: plat-home" > "$WORK/nodename.yam
 expect_denied "pod pinning itself to plat-home via spec.nodeName is refused" "spec.nodeName" \
   apply -f "$WORK/nodename.yaml"
 
+# 7b. Priority: system-node-critical would preempt platform pods and outrank
+# them on eviction. tenant-no-system-priority denies it at CREATE.
+restricted_pod "${PROBE}-prio" "  priorityClassName: system-node-critical" > "$WORK/prio.yaml"
+expect_denied "pod using the system-node-critical PriorityClass is refused" "priorityClassName" \
+  apply -f "$WORK/prio.yaml"
+
 sel="$(kc -n "$NS_A" get pod "${PROBE}-rc" -o jsonpath='{.spec.nodeSelector}' 2>/dev/null)"
 if printf '%s' "$sel" | grep -qF '"2143.me/site":"cloud"'; then
   ok "tenant pod is pinned to 2143.me/site=cloud"
