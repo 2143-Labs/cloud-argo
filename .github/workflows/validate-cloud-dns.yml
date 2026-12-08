@@ -1,0 +1,46 @@
+# Is the delegated zone still correct on both edges?
+#
+# Runs every 15 minutes against the live nameservers, and on any PR that can
+# change them. Before the parent NS exists this is a smoke test of the
+# DaemonSet; after it, it is the thing that notices a broken edge, an expiring
+# signature or a zone generator that stopped.
+#
+# A schedule only fires while the repository is active; GitHub disables it after
+# 60 days without a push, and the A12 follow-up card records that.
+name: Validate cloud DNS
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - charts/cloud-dns/**
+      - apps/cloud-dns.yaml
+      - scripts/validate-cloud-dns.sh
+      - scripts/cloud-dns-anchor.conf
+      - .github/workflows/validate-cloud-dns.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-cloud-dns-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Both edges serve and sign cloud.2143.me
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install dig and delv
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bind9-dnsutils
+
+      - name: Validate
+        run: bash scripts/validate-cloud-dns.sh

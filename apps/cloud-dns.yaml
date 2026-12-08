@@ -1,0 +1,40 @@
+# The authoritative nameservers for cloud.2143.me: PowerDNS behind dnsdist on
+# the two edges, plus the Gateway-driven zone generator. Wave 6 puts it after
+# the tenants' Gateways (wave 5) so the first render already sees them.
+#
+# Deleting this Application stops serving the zone, so it carries no finalizer
+# beyond the resources one: the parent NS at deSEC is the real delegation
+# switch, and that is a separate, consented change.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cloud-dns
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "6"
+spec:
+  project: platform
+  source:
+    repoURL: https://github.com/2143-Labs/cloud-argo.git
+    targetRevision: main
+    path: charts/cloud-dns
+    helm:
+      releaseName: cloud-dns
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: cloud-dns
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+    # dnsdist binds :53 on the host, so the namespace must admit a privileged
+    # pod. It holds nothing else and no tenant can reach it.
+    managedNamespaceMetadata:
+      labels:
+        pod-security.kubernetes.io/enforce: privileged
+        pod-security.kubernetes.io/enforce-version: latest

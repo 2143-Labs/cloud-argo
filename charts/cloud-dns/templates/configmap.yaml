@@ -1,0 +1,22 @@
+# Everything the pod reads as configuration, in one object so one checksum
+# annotation covers it.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cloud-dns-config
+  labels:
+    app.kubernetes.io/name: cloud-dns
+data:
+  pdns.conf: |
+{{ .Files.Get "files/pdns.conf" | indent 4 }}
+  named.conf: |
+{{ .Files.Get "files/named.conf" | indent 4 }}
+  dnsdist.conf: |
+{{ .Files.Get "files/dnsdist.conf" | indent 4 }}
+  zonegen.py: |
+{{ .Files.Get "files/zonegen.py" | indent 4 }}
+  # Produced by scripts/cloud-dns-keygen.sh on workstation tmpfs (H10 in the
+  # runbook). The `keys` init fails closed on a mismatch, so a stale value here
+  # stops the DaemonSet rather than serving an unsigned zone.
+  expected-ds: |
+{{ .Files.Get "files/expected-ds.txt" | indent 4 }}
