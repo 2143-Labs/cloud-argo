@@ -133,6 +133,13 @@ t-alice-argo    Argo only  platform-owned; Application root, alice's Application
 - Pick its runtime class. Run a node-level pod (hostNetwork, hostPID, hostIPC, hostPath), set
   `spec.nodeName`, or set `externalIPs` on a Service. Publish a NodePort, LoadBalancer or
   ExternalName Service.
+- Publish a route on another tenant's hostname or on a platform hostname. A route in a tenant
+  namespace may attach only to the tenant's own Gateways, `t-<t>` and `t-<t>-hosts`:
+  `tenant-route-guard` (`platform/policy/`) refuses any other parent at admission, every listener in
+  `traefik` admits routes from named namespaces only, and a route whose hostname is outside the
+  Gateway's listeners is left unattached (`NoMatchingListenerHostname`). A route cannot serve a
+  Service in another namespace either: that needs a ReferenceGrant in the target namespace, where the
+  tenant holds no rights (`RefNotPermitted`). `scripts/verify-tenant.sh` proves all of these.
 - Raise its quota or widen its LimitRange. `tenant-workloads` grants only get, list and watch on
   those, the baseline objects belong to Capsule, and the AppProject blacklists them.
 - Write NetworkPolicies (read-only), or create cert-manager objects, EndpointSlices, Endpoints,

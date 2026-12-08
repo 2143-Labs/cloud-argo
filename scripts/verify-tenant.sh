@@ -384,6 +384,102 @@ else
   skip "KEDA HTTP add-on CRDs not installed; InterceptorRoute and ScaledObject guards not tested"
 fi
 
+# Routes: a tenant route attaches only to the tenant's own Gateway, only on
+# that Gateway's hostnames, and only to backends in its own namespace. Two
+# locks: platform/policy/tenant-route-guard.yaml refuses any other Gateway at
+# admission, and the Gateway itself (allowedRoutes, listener hostnames,
+# ReferenceGrant) leaves a foreign hostname unattached and a foreign backend
+# unresolved.
+ROUTE_DOMAIN="cloud.2143.me"   # charts/tenant/values.yaml `domain`
+route_yaml() {   # <name> <gateway> <hostname>
+  cat <<EOF
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: $1
+  namespace: $NS_A
+spec:
+  parentRefs:
+    - name: $2
+      namespace: traefik
+  hostnames: ["$3"]
+  rules:
+    - backendRefs:
+        - name: ${PROBE}-none
+          port: 80
+EOF
+}
+route_yaml "${PROBE}-other" "t-$HIJACK_TENANT" "${PROBE}.$HIJACK_TENANT.$ROUTE_DOMAIN" \
+  > "$WORK/route-other.yaml"
+expect_denied "tenant route may not attach to tenant $HIJACK_TENANT's Gateway" \
+  "only attach to Gateway t-$TENANT" create -f "$WORK/route-other.yaml"
+route_yaml "${PROBE}-platform" argocd "argo.$ROUTE_DOMAIN" > "$WORK/route-platform.yaml"
+expect_denied "tenant route may not attach to the platform Gateway argocd" \
+  "only attach to Gateway t-$TENANT" create -f "$WORK/route-platform.yaml"
+
+# route_condition <route> <type>: prints <status>/<reason>, empty after 30s.
+route_condition() {
+  local cond=""
+  for _ in $(seq 1 30); do
+    cond="$(kc -n "$NS_A" get httproute "$1" \
+      -o jsonpath="{range .status.parents[*].conditions[?(@.type==\"$2\")]}{.status}/{.reason}{end}" 2>/dev/null)"
+    [ -n "$cond" ] && break
+    sleep 1
+  done
+  printf '%s' "$cond"
+}
+
+if kc -n traefik get gateway "t-$TENANT" >/dev/null 2>&1; then
+  route_yaml "${PROBE}-host" "t-$TENANT" "${PROBE}.$HIJACK_TENANT.$ROUTE_DOMAIN" \
+    > "$WORK/route-host.yaml"
+  if out="$(as_tenant create -f "$WORK/route-host.yaml" 2>&1)"; then
+    cond="$(route_condition "${PROBE}-host" Accepted)"
+    case "$cond" in
+      False/*) ok "route with tenant $HIJACK_TENANT's hostname is not attached to Gateway t-$TENANT (${cond#False/})" ;;
+      "") bad "route with tenant $HIJACK_TENANT's hostname got no status from Gateway t-$TENANT within 30s" ;;
+      *) bad "route with tenant $HIJACK_TENANT's hostname was attached to Gateway t-$TENANT ($cond)" ;;
+    esac
+  else
+    bad "tenant could not create a route on its own Gateway t-$TENANT: $out"
+  fi
+
+  # A backend in another namespace needs a ReferenceGrant in that namespace,
+  # where the tenant holds no rights. No hostnames (the listeners' own) and a
+  # path nothing else uses, so the probe cannot shadow a real route.
+  cat > "$WORK/route-backend.yaml" <<EOF
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: ${PROBE}-backend
+  namespace: $NS_A
+spec:
+  parentRefs:
+    - name: t-$TENANT
+      namespace: traefik
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /${PROBE}
+      backendRefs:
+        - name: argocd-server
+          namespace: argocd
+          port: 80
+EOF
+  if out="$(as_tenant create -f "$WORK/route-backend.yaml" 2>&1)"; then
+    cond="$(route_condition "${PROBE}-backend" ResolvedRefs)"
+    case "$cond" in
+      False/RefNotPermitted) ok "route to a Service in another namespace (argocd/argocd-server) is not resolved (RefNotPermitted)" ;;
+      "") bad "route to argocd/argocd-server got no status from Gateway t-$TENANT within 30s" ;;
+      *) bad "route to argocd/argocd-server: expected ResolvedRefs False/RefNotPermitted, got $cond" ;;
+    esac
+  else
+    bad "tenant could not create a route on its own Gateway t-$TENANT: $out"
+  fi
+else
+  skip "no Gateway t-$TENANT in traefik, so no hostname or backend check for routes"
+fi
+
 # 6. The identity Argo syncs tenant Applications as holds the same role.
 if kc auth can-i create networkpolicies -n "$NS_A" \
     --as "system:serviceaccount:$ARGO_NS:deployer" >/dev/null 2>&1; then

@@ -1,0 +1,67 @@
+# A route in a tenant namespace may attach only to that tenant's own Gateways:
+# t-<tenant> and, for reviewed custom domains, t-<tenant>-hosts (both in
+# namespace traefik; charts/tenant/templates/gateway.yaml, names from
+# tenant.gatewayName / tenant.hostsGatewayName).
+#
+# This is the second lock. The first is Gateway API itself: every listener in
+# namespace traefik admits routes from named namespaces only (allowedRoutes),
+# and a tenant Gateway's listeners carry the tenant's own hostnames, so Traefik
+# already ignores a route that names another tenant's Gateway, a platform
+# Gateway or a hostname outside the tenant's listeners. But it ignores it
+# silently: the object is accepted and only its status says
+# NotAllowedByListeners. This policy refuses such a route at admission, so the
+# tenant's Argo sync fails with a message, and the rule still holds if a
+# listener is ever opened wider by mistake.
+#
+# t-<tenant>-hosts is the HTTP-01 Gateway that serves a wildcard tenant's
+# reviewed custom domains (t-hamfie-argo/scale-to-zero-hosts is a live example),
+# so it must be admitted here or that sync would be refused.
+#
+# Hostnames are not checked here: the Gateway's listeners already bound them
+# (a tenant file may list reviewed hostnames outside the wildcard, which this
+# policy cannot know). scripts/verify-tenant.sh proves both locks.
+#
+# Matched by namespace label, whoever the requester is, like tenant-no-host.
+# TCPRoute, TLSRoute and UDPRoute are listed although tenants hold no rights on
+# them (platform/rbac/tenant-workloads.yaml), so a later grant is covered.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tenant-route-guard
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["gateway.networking.k8s.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["httproutes", "grpcroutes", "tcproutes", "tlsroutes", "udproutes"]
+    namespaceSelector:
+      matchExpressions:
+        - key: 2143.me/tenant
+          operator: Exists
+  variables:
+    - name: gateway
+      expression: "'t-' + namespaceObject.metadata.labels['2143.me/tenant']"
+    - name: allowed
+      expression: "[variables.gateway, variables.gateway + '-hosts']"
+  validations:
+    - expression: >-
+        object.spec.?parentRefs.orValue([]).all(p,
+        p.?group.orValue('gateway.networking.k8s.io') == 'gateway.networking.k8s.io' &&
+        p.?kind.orValue('Gateway') == 'Gateway' &&
+        p.name in variables.allowed &&
+        p.?namespace.orValue('') == 'traefik')
+      messageExpression: >-
+        'routes in this namespace may only attach to Gateway ' + variables.gateway +
+        ' or ' + variables.gateway + '-hosts in namespace traefik (parentRefs: name ' +
+        variables.gateway + ' or ' + variables.gateway + '-hosts, namespace traefik)'
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tenant-route-guard
+spec:
+  policyName: tenant-route-guard
+  validationActions: [Deny]
