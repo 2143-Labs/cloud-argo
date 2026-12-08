@@ -8,3 +8,6 @@ metadata:
     pod-security.kubernetes.io/enforce: privileged
     pod-security.kubernetes.io/audit: privileged
     pod-security.kubernetes.io/warn: privileged
+    # node-exporter tolerates 2143.me/home so it can run on plat-home; the
+    # home-opt-in policy requires this opt-in on the namespace.
+    2143.me/home-allowed: "true"
