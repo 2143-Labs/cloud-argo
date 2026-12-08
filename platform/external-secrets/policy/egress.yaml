@@ -1,0 +1,48 @@
+# External Secrets Operator egress.
+#
+# ESO runs with cluster-wide read on ExternalSecret and SecretStore objects, so
+# a compromised pod could otherwise reach the API, OpenBao, the kubelets, the
+# tailnet and the LAN with the same rights. Every SecretStore in this cluster is
+# an in-cluster OpenBao store (there is no ClusterSecretStore and no provider
+# plugin), so the allow-list is exactly what that needs and nothing else.
+#
+# PolicyTypes is Egress only: the API server must keep reaching the validating
+# webhook, and this policy must not be able to cut it off.
+#
+# The API rule names the node addresses, not 10.43.0.1: kube-router matches
+# after DNAT, so ESO's packet to the ClusterIP arrives at the node's API port.
+# 10.98.1.0/24 covers every voter's mesh address.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: external-secrets-egress
+  namespace: external-secrets
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    - to:
+        - ipBlock:
+            cidr: 10.98.1.0/24
+      ports:
+        - port: 6443
+          protocol: TCP
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: openbao
+      ports:
+        - port: 8200
+          protocol: TCP
