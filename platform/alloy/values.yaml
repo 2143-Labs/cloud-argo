@@ -1,11 +1,14 @@
-# One Alloy on each voter. It scrapes node-exporter on the node's wg-plat
-# identity and the single KSM, then remote-writes to the home Mimir through
-# pite's wg-home proxy. The cluster="platform" external label keeps these
-# series separate from the home cluster, which has no cluster label.
+# One Alloy, on a cloud voter, scrapes node-exporter on all three nodes: the
+# cloud voters directly and plat-home over wg-plat. A single replica avoids
+# duplicate series (the scrape jobs have no clustering), and it still reaches
+# pite through the cloud voter's wg-home interface. The cluster="platform"
+# external label keeps these series separate from the home cluster, which has
+# no cluster label.
 controller:
-  type: daemonset
-  tolerations:
-    - operator: Exists
+  type: deployment
+  replicas: 1
+  nodeSelector:
+    "2143.me/site": cloud
 alloy:
   configMap:
     create: true
