@@ -285,6 +285,7 @@ These are invariants. Breaking one needs a written reason in the change that doe
 |---|---|
 |Node definitions, WireGuard, k3s flags, edge nginx, gVisor, API OIDC, tailnet client, seal key|dotfiles `nixos/platform/` (`nodes.nix` holds every per-node fact)|
 |Home VM 150|`bigp-tofu/platform`|
+|Cloud VMs `plat-bos` (Hostinger) and `plat-nyc` (Contabo), and the Hostinger firewall|`edge-tofu/tofu/fleet`; firewall ports generated from dotfiles by `bin/fleet-ports.sh`. `plat-nyc` has no provider firewall|
 |Everything in Kubernetes|this repository: `apps/`, `platform/`, `charts/tenant/`, `tenants/`|
 |Platform observability|`platform/observability/`, `platform/kube-state-metrics/`, `platform/alloy/`; `wg-home` in dotfiles `nixos/platform/`|
 |OpenBao procedures|[openbao.md](openbao.md)|
