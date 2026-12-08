@@ -24,7 +24,7 @@ spec:
       labels:
         app.kubernetes.io/name: headscale
       annotations:
-        2143.me/config-revision: "6"
+        2143.me/config-revision: "7"
     spec:
       # Cloud nodes only; the home node taint already excludes it.
       nodeSelector:

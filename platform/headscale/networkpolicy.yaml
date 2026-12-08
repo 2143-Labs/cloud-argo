@@ -1,0 +1,68 @@
+# headscale's own ingress and egress.
+#
+# Nobody in the cluster talks to headscale except Traefik, which publishes it
+# as net.cloud.2143.me and is hostNetwork: its packets arrive from a node
+# address, so the ingress list is the two cloud nodes' mesh and flannel
+# addresses (the same set the tenant Gateways use). The metrics listener is on
+# loopback (configmap.yaml), so nothing else needs in.
+#
+# Egress: cluster DNS, plus 443 to the internet for Pocket ID (au.2143.me) and
+# for the public DERP map (controlplane.tailscale.com/derpmap/default). No
+# rule for the LAN, the tailnet or other namespaces, so a compromised headscale
+# cannot reach the home network or the rest of the platform.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: headscale
+  namespace: headscale
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: headscale
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: 10.98.1.11/32     # plat-bos mesh
+        - ipBlock:
+            cidr: 10.98.1.12/32     # plat-nyc mesh
+        - ipBlock:
+            cidr: 10.42.0.0/32      # plat-bos flannel.1
+        - ipBlock:
+            cidr: 10.42.0.1/32      # plat-bos cni0
+        - ipBlock:
+            cidr: 10.42.1.0/32      # plat-nyc flannel.1
+        - ipBlock:
+            cidr: 10.42.1.1/32      # plat-nyc cni0
+        - ipBlock:
+            cidr: fd00:98::11/128   # plat-bos mesh ULA
+        - ipBlock:
+            cidr: fd00:98::12/128   # plat-nyc mesh ULA
+      ports:
+        - port: 8080
+          protocol: TCP
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 100.64.0.0/10
+              - 169.254.0.0/16
+      ports:
+        - port: 443
+          protocol: TCP
