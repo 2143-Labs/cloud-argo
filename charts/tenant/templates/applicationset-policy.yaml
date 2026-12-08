@@ -1,0 +1,86 @@
+{{- include "tenant.validate" . -}}
+{{- /*
+ApplicationSets the tenant owns run with Argo CD's own project scoping, but a
+pullRequest generator reaches out to GitHub with a credential the tenant picks
+by name (appSecretName). An App installed on all repositories - as
+2143-cloud-argo was before it was narrowed - would then let a tenant read pull
+request metadata of private repositories. This bounds both halves: the
+generator may only name this tenant's repositories (tenants/<tenant>.yaml
+`repos` and `previewRepos`), and its appSecretName must be the per-owner name
+github-app-<owner>.
+
+scmProvider is refused outright: it enumerates every repository an App can see.
+Nested matrix/merge generators are refused so the check cannot be bypassed by
+wrapping a pullRequest generator one level down; one level of each is unwrapped
+explicitly below.
+
+Argo CD's own server-side diff evaluates this policy against the live
+ApplicationSets on every refresh, so an existing generator that stops conforming
+shows up as a ComparisonError rather than silently keeping access.
+*/}}
+{{- $name := printf "tenant-%s-applicationset-sources" .Values.tenant }}
+{{- $repos := list (printf "2143-labs/tenant-%s" .Values.tenant) }}
+{{- range (include "tenant.repos" . | fromYamlArray) }}
+{{- $repos = append $repos (. | trimPrefix "https://github.com/" | trimSuffix ".git" | lower) }}
+{{- end }}
+{{- range .Values.previewRepos }}{{- $repos = append $repos (lower .) }}{{- end }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name | quote }}
+  labels:
+    {{- include "tenant.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["argoproj.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["applicationsets"]
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ include "tenant.argoNamespace" . | quote }}
+  variables:
+    - name: repos
+      expression: {{ $repos | uniq | toJson | quote }}
+  validations:
+    - expression: >-
+        object.spec.generators.all(g, !has(g.scmProvider)) &&
+        object.spec.generators.all(g, !has(g.matrix) || g.matrix.generators.all(n,
+          !has(n.scmProvider) && !has(n.matrix) && !has(n.merge))) &&
+        object.spec.generators.all(g, !has(g.merge) || g.merge.generators.all(n,
+          !has(n.scmProvider) && !has(n.matrix) && !has(n.merge)))
+      message: tenant ApplicationSets may not use scmProvider or nest matrix/merge generators
+    - expression: >-
+        object.spec.generators.all(g, !has(g.pullRequest) || !has(g.pullRequest.github) ||
+          ((g.pullRequest.github.owner + '/' + g.pullRequest.github.repo).lowerAscii() in variables.repos &&
+           (!has(g.pullRequest.github.appSecretName) || g.pullRequest.github.appSecretName ==
+             'github-app-' + g.pullRequest.github.owner.lowerAscii()))) &&
+        object.spec.generators.all(g, !has(g.matrix) || g.matrix.generators.all(n,
+          !has(n.pullRequest) || !has(n.pullRequest.github) ||
+          ((n.pullRequest.github.owner + '/' + n.pullRequest.github.repo).lowerAscii() in variables.repos &&
+           (!has(n.pullRequest.github.appSecretName) || n.pullRequest.github.appSecretName ==
+             'github-app-' + n.pullRequest.github.owner.lowerAscii())))) &&
+        object.spec.generators.all(g, !has(g.merge) || g.merge.generators.all(n,
+          !has(n.pullRequest) || !has(n.pullRequest.github) ||
+          ((n.pullRequest.github.owner + '/' + n.pullRequest.github.repo).lowerAscii() in variables.repos &&
+           (!has(n.pullRequest.github.appSecretName) || n.pullRequest.github.appSecretName ==
+             'github-app-' + n.pullRequest.github.owner.lowerAscii()))))
+      message: >-
+        a pullRequest generator may only name this tenant's repositories
+        (tenants/<tenant>.yaml repos/previewRepos) with appSecretName github-app-<owner>
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name | quote }}
+  labels:
+    {{- include "tenant.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  policyName: {{ $name | quote }}
+  validationActions: [Deny]

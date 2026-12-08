@@ -73,3 +73,50 @@ metadata:
     {{- include "tenant.labels" . | nindent 4 }}
 spec:
   policyName: {{ $name | quote }}
+---
+{{- /*
+The CREATE half for 2143.me/bandwidth. The mutation above sets the label only
+when the tenant file has `bandwidth`; ApplyConfiguration merges, so a label the
+requester supplied survives when the tenant has none, and
+platform/policy/tenant-bandwidth.yaml would then stamp the tenant's own value
+onto every pod. Validating policies run after mutating ones, so this sees the
+mutated object: the label must equal the tenant file's value, or be absent when
+there is none. tenant-namespace-guard covers UPDATE.
+
+CEL reads an absent label map as an empty one (`.?labels.orValue({})`, the same
+form platform/policy/tenant-namespace-guard.yaml uses) and then a variable
+carries the looked-up value, because indexing a map with a missing key errors.
+*/}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ printf "%s-bandwidth" $name | quote }}
+  labels:
+    {{- include "tenant.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["namespaces"]
+  matchConditions:
+    - name: tenant-namespace
+      expression: {{ printf "object.metadata.name.startsWith('t-%s-') && object.metadata.name != '%s'" .Values.tenant (include "tenant.argoNamespace" .) | quote }}
+  variables:
+    - name: bandwidth
+      expression: {{ printf "object.metadata.?labels.orValue({}).exists(k, k == '2143.me/bandwidth') ? object.metadata.?labels.orValue({})['2143.me/bandwidth'] : ''" | quote }}
+  validations:
+    - expression: {{ printf "variables.bandwidth == '%s'" (.Values.bandwidth | default "") | quote }}
+      message: {{ printf "2143.me/bandwidth on a t-%s- namespace is set by the platform from tenants/%s.yaml; do not supply it" .Values.tenant .Values.tenant | quote }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ printf "%s-bandwidth" $name | quote }}
+  labels:
+    {{- include "tenant.labels" . | nindent 4 }}
+spec:
+  policyName: {{ printf "%s-bandwidth" $name | quote }}
+  validationActions: [Deny]

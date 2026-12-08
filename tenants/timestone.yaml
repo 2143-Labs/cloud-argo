@@ -11,6 +11,7 @@ quota:
   limitsCpu: "8"
   limitsMemory: 12Gi
   storage: 20Gi
+  ephemeralStorage: 8Gi
   pvcs: "6"
   pods: "40"
   services: "20"

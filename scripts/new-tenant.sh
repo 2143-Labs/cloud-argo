@@ -7,21 +7,26 @@
 #   * cloud cluster (Argo CD): the Capsule Tenant, the Argo project, the
 #     Gateway and, through the bao-tenant-<name> Job, the OpenBao namespace;
 #   * home cluster (cloud-tenants reconciler, every five minutes): the Pocket ID
-#     group, its members in tenant-members, the deSEC changes for
-#     *.<name>.cloud.2143.me and the repository 2143-Labs/tenant-<name>.
+#     group, its members in tenant-members, the deSEC policy for
+#     _acme-challenge.<name>.acme (the tenant's ACME challenge name is a CNAME
+#     out of the delegated cloud.2143.me zone) and the repository
+#     2143-Labs/tenant-<name>.
+#   * the cloud.2143.me records themselves come from the cloud-dns zone
+#     generator, which reads the tenant Gateways; nothing at deSEC.
 # The only step left is adding people to the group in Pocket ID.
 set -euo pipefail
 
 usage() {
   cat <<'EOF'
-usage: scripts/new-tenant.sh <name> [--size small|medium|large] [--github <user>]
+usage: scripts/new-tenant.sh <name> [--size small|medium|large] [--github <user>[,<user>...]]
                              [--group <pocket-id-group>] [--no-wildcard]
                              [--registry-node plat-bos|plat-nyc] [--no-merge]
 
   <name>         lowercase letters and digits, at most 30 characters
   --size         quota size (default small): small 1 CPU / 2Gi, medium 2 / 4Gi,
                  large 6 / 8Gi of requests across all the tenant's namespaces
-  --github       the friend's GitHub username; gets push on 2143-Labs/tenant-<name>
+  --github       GitHub username(s), comma separated; each gets push (maintain) on
+                 2143-Labs/tenant-<name>
   --group        Pocket ID group (default tenant-<name>-admin)
   --no-wildcard  no *.<name>.cloud.2143.me hostnames
   --registry-node a private registry at registry.<name>.cloud.2143.me on
@@ -67,8 +72,12 @@ if [ -n "$REGISTRY_NODE" ]; then
   # registry.<name>.cloud.2143.me needs the tenant's wildcard certificate.
   [ "$WILDCARD" -eq 1 ] || fail_usage "registry-node cannot be combined with --no-wildcard"
 fi
-if [ -n "$GITHUB" ] && ! [[ "$GITHUB" =~ ^[A-Za-z0-9-]{1,39}$ ]]; then
-  fail_usage "github must be a GitHub username"
+if [ -n "$GITHUB" ]; then
+  IFS=, read -r -a _gh_users <<<"$GITHUB"
+  for _u in "${_gh_users[@]}"; do
+    [[ "$_u" =~ ^[A-Za-z0-9-]{1,39}$ ]] || fail_usage "github must be one or more GitHub usernames, comma separated"
+  done
+  unset _u _gh_users
 fi
 if [ -n "$GROUP" ] && ! [[ "$GROUP" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]]; then
   fail_usage "group must match ^[A-Za-z0-9][A-Za-z0-9_.-]*$"
@@ -97,13 +106,20 @@ file="tenants/${NAME}.yaml"
   printf 'size: %s\n' "$SIZE"
   [ -z "$REGISTRY_NODE" ] ||
     printf 'registry: {enabled: true, node: %s, size: 5Gi}\n' "$REGISTRY_NODE"
-  [ -z "$GITHUB" ] || printf 'github: %s\n' "$GITHUB"
+  case "$GITHUB" in
+    "") ;;
+    *,*) printf 'github: [%s]\n' "$GITHUB" ;;
+    *)   printf 'github: %s\n' "$GITHUB" ;;
+  esac
   [ -z "$GROUP" ] || printf 'oidcGroup: %s\n' "$GROUP"
   [ "$WILDCARD" -eq 1 ] || printf 'wildcardTLS: false\n'
 } >"$wt/$file"
 
 if command -v helm >/dev/null 2>&1; then
-  helm template "$wt/charts/tenant" -f "$wt/$file" >/dev/null
+  # Same order as apps/tenants.yaml: the tenant file, then the platform-owned
+  # values that win.
+  helm template "$wt/charts/tenant" -f "$wt/$file" \
+    -f "$wt/charts/tenant/platform-values.yaml" >/dev/null
 fi
 
 branch="tenant-${NAME}"
@@ -115,7 +131,7 @@ gh pr create -R 2143-Labs/cloud-argo --head "$branch" --base main \
   --body "Adds tenant \`${NAME}\` (size ${SIZE}) with scripts/new-tenant.sh.
 The cloud cluster and the home cloud-tenants reconciler converge the rest."
 if [ "$MERGE" -eq 1 ]; then
-  gh pr merge "$branch" -R 2143-Labs/cloud-argo --squash --delete-branch
+  gh pr merge "$branch" -R 2143-Labs/cloud-argo --squash --admin --delete-branch
 fi
 
 group="${GROUP:-tenant-${NAME}-admin}"
@@ -124,7 +140,11 @@ cat <<EOF
 Tenant ${NAME} $([ "$MERGE" -eq 1 ] && echo "is merged" || echo "has an open pull request").
   People:     add them to the Pocket ID group ${group} at https://au.2143.me
               (it appears there within five minutes).
-  Repository: https://github.com/2143-Labs/tenant-${NAME}$([ -n "$GITHUB" ] && echo " (${GITHUB} gets push)")
+  Repository: https://github.com/2143-Labs/tenant-${NAME}$([ -n "$GITHUB" ] && echo " (${GITHUB} gets push/maintain)")
+  Previews:   add 2143-Labs/tenant-${NAME} to App installation 188500127 at
+              https://github.com/organizations/2143-Labs/settings/installations/188500127,
+              or its pullRequest generator cannot read the repository.
+              (Nothing else needs it: the reconciler App is installed on it automatically.)
 EOF
 if [ "$WILDCARD" -eq 1 ]; then
   echo "  Hostnames:  *.${NAME}.cloud.2143.me"

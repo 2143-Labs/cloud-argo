@@ -63,6 +63,7 @@ spec:
             limits.cpu: {{ $q.limitsCpu | quote }}
             limits.memory: {{ $q.limitsMemory | quote }}
             requests.storage: {{ $q.storage | quote }}
+            requests.ephemeral-storage: {{ $q.ephemeralStorage | quote }}
             persistentvolumeclaims: {{ $q.pvcs | quote }}
             pods: {{ $q.pods | quote }}
             services: {{ $q.services | quote }}

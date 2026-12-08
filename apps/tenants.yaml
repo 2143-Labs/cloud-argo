@@ -48,6 +48,10 @@ spec:
           # repository root.
           valueFiles:
             - '../../tenants/{{ .tenant }}.yaml'
+            # Platform-owned keys (domain, openbao, edge, argo, sizes,
+            # runtimeClass, the KEDA interceptor). Last, so it wins: a tenant
+            # file cannot repoint the chart at another domain or namespace.
+            - 'platform-values.yaml'
       destination:
         server: https://kubernetes.default.svc
         # The chart creates every namespace it uses; this is the one that must

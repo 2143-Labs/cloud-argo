@@ -83,6 +83,11 @@ spec:
                 defaultRequest:
                   cpu: {{ $lr.defaultRequest.cpu | quote }}
                   memory: {{ $lr.defaultRequest.memory | quote }}
+                  # Kubernetes counts a pod that requests no ephemeral-storage
+                  # as 0 and does not reject it (the quota evaluator's
+                  # validationSet covers cpu and memory only), so without this
+                  # default the requests.ephemeral-storage quota never binds.
+                  ephemeral-storage: {{ index $lr.defaultRequest "ephemeral-storage" | quote }}
                 max:
                   cpu: {{ $lr.max.cpu | quote }}
                   memory: {{ $lr.max.memory | quote }}
@@ -162,7 +167,10 @@ spec:
                   - namespaceSelector:
                       matchLabels:
                         2143.me/tenant: {{ .Values.tenant | quote }}
-              # The internet, minus every private, cluster and mesh range.
+              # The internet, minus every private, cluster, mesh and edge-host
+              # range. kube-router ACCEPTs pods' networkpolicy-permitted traffic
+              # in INPUT before nixos-fw, so the nodes' own firewall cannot be
+              # the thing that keeps tenant pods off the edges' public IPs.
               - to:
                   - ipBlock:
                       cidr: 0.0.0.0/0
@@ -172,14 +180,43 @@ spec:
                         - 192.168.0.0/16
                         - 100.64.0.0/10
                         - 169.254.0.0/16
+                        - 2.25.220.79/32             # plat-bos public IPv4
+                        - 31.132.60.154/32           # plat-nyc public IPv4
               - to:
                   - ipBlock:
                       cidr: "::/0"
                       except:
-                        - fd42:42:42::/56     # pod network
-                        - fd42:42:43::/112    # service network
-                        - fd00:98::/64        # node mesh
-                        - fd7a:115c:a1e0::/48 # tailnet
+                        - fd42:42:42::/56            # pod network
+                        - fd42:42:43::/112           # service network
+                        - fd00:98::/64               # node mesh
+                        - fd7a:115c:a1e0::/48        # tailnet
+                        - 2a02:4780:95:7d58::1/128   # plat-bos public IPv6
+                        - 2605:a144:2378:9787::1/128 # plat-nyc public IPv6
+              # Public HTTP/HTTPS to the edge IPs only, so tenant pods can still
+              # reach sites the edges serve while SSH, kubelet, the API, TURN and
+              # DERP on those addresses stay blocked. Both /128s are strict
+              # subsets of 2000::/3 and disjoint from the ULA excepts above, so
+              # kube-router's ipset restore stays valid.
+              - to:
+                  - ipBlock:
+                      cidr: 2.25.220.79/32
+                  - ipBlock:
+                      cidr: 31.132.60.154/32
+                ports:
+                  - port: 80
+                    protocol: TCP
+                  - port: 443
+                    protocol: TCP
+              - to:
+                  - ipBlock:
+                      cidr: 2a02:4780:95:7d58::1/128
+                  - ipBlock:
+                      cidr: 2605:a144:2378:9787::1/128
+                ports:
+                  - port: 80
+                    protocol: TCP
+                  - port: 443
+                    protocol: TCP
         - apiVersion: v1
           kind: ServiceAccount
           metadata:
