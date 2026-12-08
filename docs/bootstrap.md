@@ -89,6 +89,18 @@ kubectl --context platform-admin -n argocd get secret argocd-initial-admin-secre
 
 User: `admin`.
 
+After the first Pocket ID login works, delete the secret — the password is only
+for the window before SSO exists:
+
+```bash
+kubectl --context platform-admin -n argocd delete secret argocd-initial-admin-secret
+```
+
+The old initial password stays valid in `argocd-secret` (`admin.password`,
+`admin.passwordMtime`) until it is replaced; rotate it with a new bcrypt hash
+whenever `admin.enabled` is turned back on. Break-glass when SSO is broken is
+the `platform-admin` kubeconfig and the port-forward below, not this password.
+
 ## Reaching the UI
 
 The UI is public at `https://argo.cloud.2143.me` behind Pocket ID

@@ -19,6 +19,9 @@ spec:
   goTemplateOptions: ["missingkey=error"]
   syncPolicy:
     applicationsSync: create-update
+    # M7. Deleting this ApplicationSet (or apps/tenants.yaml) must not cascade
+    # through every tenant-<t> Application into the tenants' data.
+    preserveResourcesOnDeletion: true
   generators:
     - git:
         repoURL: https://github.com/2143-Labs/cloud-argo.git
@@ -30,8 +33,9 @@ spec:
     metadata:
       name: 'tenant-{{ .tenant }}'
       namespace: argocd
-      finalizers:
-        - resources-finalizer.argocd.argoproj.io
+      # No resources-finalizer on purpose: preserveResourcesOnDeletion only
+      # skips *adding* one, it does not strip one the template declares.
+      # Offboarding re-arms it explicitly (docs/tenancy.md, step 4).
       labels:
         2143.me/tenant: '{{ .tenant }}'
       annotations:

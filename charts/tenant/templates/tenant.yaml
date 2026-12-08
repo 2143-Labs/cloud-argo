@@ -27,6 +27,12 @@ apiVersion: capsule.clastix.io/v1beta2
 kind: Tenant
 metadata:
   name: {{ printf "t-%s" .Values.tenant | quote }}
+  annotations:
+    # Never pruned when the chart stops rendering it, and kept when Application
+    # tenant-<t> is deleted: deleting the Tenant garbage-collects every tenant
+    # namespace and its volumes. Offboarding deletes it explicitly
+    # (docs/tenancy.md, step 4).
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
   labels:
     {{- include "tenant.labels" . | nindent 4 }}
 spec:

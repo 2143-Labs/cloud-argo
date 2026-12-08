@@ -498,9 +498,11 @@ namespace, and the tenant's AppProject `<t>` admits only the namespaces in its `
 **The GitHub App.** A private repository needs a credential the generator can use without a
 per-repository git secret. The App `2143-cloud-argo` (id 6021526, owned by `2143-Labs`) has
 Contents read-only, Pull requests read-only and no webhook, and is installable on any account. It
-is installed on `2143-Labs` (all repositories); the `SofiaOliva` install (`chisato.moe`) is still
-pending, so `github-app-sofiaoliva` stays in `SecretSyncedError` until it exists and the script
-below is rerun. Its
+is installed on `2143-Labs` for the `tenant-*` repositories only (installation 188500127); the
+`SofiaOliva` install (`chisato.moe`) is separate. When a tenant repository is created, add it at
+https://github.com/organizations/2143-Labs/settings/installations/188500127, or its preview
+generator cannot read it — the reconciler cannot do that for you, because only the owning App's
+token may change its own installation. Its
 credentials live in the KV entry `platform/argocd/github-app`:
 
 - `appID`;
@@ -631,13 +633,22 @@ everything in them. That is the point of no return for data, so step 2 comes fir
    is per tenant.
 
    Merge it, then delete the generated Application and its last OpenBao Job (a hook, so not
-   pruned with the Application). That prunes the Capsule Tenant, the
+   pruned with the Application). That prunes the
    `t-<t>-baseline` resource, the namespace admission policy, `t-<t>-argo`, the AppProject and the
    Gateway, and the Tenant's deletion garbage-collects every namespace it created with its
    PersistentVolumeClaims and local-path volumes. The Gateway's Certificates go with it.
 
+   `tenant-<t>` carries no Argo finalizer by default, and the Capsule `Tenant` carries
+   `argocd.argoproj.io/sync-options: Prune=false,Delete=false`, so a plain delete of the Application
+   leaves the Tenant — and every one of its namespaces and volumes — behind. Re-arm the cascade
+   finalizer first, then delete the Application, then delete the Tenant: that last command is the
+   point of no return.
+
    ```bash
+   kubectl --context platform-admin -n argocd patch application tenant-<t> --type=merge \
+     -p '{"metadata":{"finalizers":["resources-finalizer.argocd.argoproj.io"]}}'
    kubectl --context platform-admin -n argocd delete application tenant-<t>
+   kubectl --context platform-admin delete tenant t-<t>      # the Tenant has Delete=false; this is the point of no return
    kubectl --context platform-admin -n openbao delete job bao-tenant-<t> --ignore-not-found
    kubectl --context platform-admin get tenant t-<t>                            # NotFound
    kubectl --context platform-admin get ns -l 2143.me/tenant=<t>                # nothing
