@@ -73,7 +73,18 @@ fi
 # Consumer namespaces. Each name is both the Kubernetes namespace and (by
 # convention) the OpenBao kubernetes-auth role name. Tenant registry namespaces
 # (registry-<t>) are not listed: they share role `registry` below.
-NAMESPACES="cert-manager argocd headscale openbao cnpg-system"
+#
+# cloud-dns: role `eso` in namespace cloud-dns, policy eso-cloud-dns, reading
+# the DNSSEC CSK at platform/cloud-dns/dnssec. The key itself is NOT seeded by
+# this script (see bao-seed-platform.sh): it is generated on workstation tmpfs
+# and written over HTTPS with an OIDC session.
+#
+# NEVER run this script against a live server whose root token has been
+# revoked: it prompts for the Pocket ID client id/secret and overwrites
+# auth/oidc/config and platform/openbao/tenant-oidc, and a wrong value locks
+# every human admin out (the only remaining path is a generate-root with
+# recovery shares). It is a fresh-bootstrap tool only.
+NAMESPACES="cert-manager argocd headscale openbao cnpg-system cloud-dns"
 
 say() { printf '%s\n' "$*"; }
 

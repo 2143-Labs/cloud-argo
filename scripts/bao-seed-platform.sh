@@ -10,6 +10,12 @@
 # trailing newline; nothing reaches argv, history or the screen. Re-running
 # overwrites. To (re)seed only some entries, name them:
 #   sh /tmp/bao-seed-platform.sh desec argocd headscale openbao-b2 cnpg-b2
+#
+# Exception: platform/cloud-dns/dnssec (property `private`, the cloud.2143.me
+# DNSSEC CSK) is NOT seeded here. The key is generated on workstation tmpfs by
+# scripts/cloud-dns-keygen.sh and written straight from that tmpfs with an OIDC
+# session (`bao kv put platform/cloud-dns/dnssec private=@<file>`), so it never
+# crosses a pod, a terminal paste, argv or shell history.
 set -eu
 
 : "${BAO_ADDR:=https://127.0.0.1:8200}"
