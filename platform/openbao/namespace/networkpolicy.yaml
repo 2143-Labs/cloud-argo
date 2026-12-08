@@ -1,0 +1,93 @@
+# OpenBao's ingress and egress.
+#
+# Ingress on 8200 (the API/UI) from: ESO, which is the only in-cluster client
+# that reads secrets; the namespace's own pods, for the bao-tenant-* setup Jobs
+# and the snapshot Job; and the two cloud nodes' mesh and flannel addresses,
+# because Traefik is hostNetwork and that is the source its packets carry for
+# bao.cloud.2143.me.
+#
+# Ingress on 8201 (raft) from the namespace's own pods only: peer replication
+# and the autopilot leader checks. Nothing outside the namespace may speak raft.
+#
+# Egress: cluster DNS, the Kubernetes API on the node's port (kube-router
+# matches after DNAT) for kubernetes-auth token reviews, the namespace's own
+# pods for raft, and 443 to the internet for Pocket ID (au.2143.me), the OIDC
+# discovery call at startup, and B2 for snapshots. No path to the LAN, the
+# tailnet or any other namespace.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: openbao
+  namespace: openbao
+spec:
+  # Servers and the snapshot / bao-tenant Jobs.
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: external-secrets
+        - podSelector: {}
+        - ipBlock:
+            cidr: 10.98.1.11/32     # plat-bos mesh
+        - ipBlock:
+            cidr: 10.98.1.12/32     # plat-nyc mesh
+        - ipBlock:
+            cidr: 10.42.0.0/32      # plat-bos flannel.1
+        - ipBlock:
+            cidr: 10.42.0.1/32      # plat-bos cni0
+        - ipBlock:
+            cidr: 10.42.1.0/32      # plat-nyc flannel.1
+        - ipBlock:
+            cidr: 10.42.1.1/32      # plat-nyc cni0
+        - ipBlock:
+            cidr: fd00:98::11/128   # plat-bos mesh ULA
+        - ipBlock:
+            cidr: fd00:98::12/128   # plat-nyc mesh ULA
+      ports:
+        - port: 8200
+          protocol: TCP
+    - from:
+        - podSelector: {}
+      ports:
+        - port: 8201
+          protocol: TCP
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    - to:
+        - ipBlock:
+            cidr: 10.98.1.0/24
+      ports:
+        - port: 6443
+          protocol: TCP
+    - to:
+        - podSelector: {}
+      ports:
+        - port: 8200
+          protocol: TCP
+        - port: 8201
+          protocol: TCP
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 100.64.0.0/10
+              - 169.254.0.0/16
+      ports:
+        - port: 443
+          protocol: TCP
