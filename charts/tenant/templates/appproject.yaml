@@ -21,12 +21,16 @@ once a sync starts.
     namespace quota), and tenant-namespace-guard keeps the platform labels.
     Without gitDeploy it is empty and the tenant creates namespaces with
     kubectl.
-  * namespaceResourceBlacklist keeps the guardrails that define the slice
-    (quota, LimitRange, network policy) out of the tenant's reach, so a sync
-    cannot widen them. Role and RoleBinding are listed too: Argo v3.5.2 can
-    crash its controller when an impersonated sync is refused on two or more
-    RBAC objects (argo-cd #29436, fixed after 3.5.2); tenants create Roles
-    with kubectl instead.
+  * namespaceResourceWhitelist is an allow-list, not a deny-list: exactly the
+    create-capable kinds in platform/rbac/tenant-workloads.yaml, minus Role and
+    RoleBinding. A policy that names only what is forbidden silently admits
+    every kind added to the cluster later (a CRD, an Ingress, a ServiceMonitor);
+    naming every permitted kind fails closed instead. Role and RoleBinding stay
+    out on purpose: Argo v3.5.2 can crash its controller when an impersonated
+    sync is refused on two or more RBAC objects (argo-cd #29436, fixed after
+    3.5.2), and tenants create Roles with kubectl instead. The list is kept in
+    step with tenant-workloads.yaml by hand; a kind added there must be added
+    here or tenant syncs of it are refused with "not permitted in project".
   * sourceNamespaces is the tenant's Argo namespace. Argo CD's
     apps-in-any-namespace maps Applications there to RBAC objects of the form
     <project>/<namespace>/<application>, which is why the policy lines carry
@@ -63,17 +67,47 @@ spec:
   {{- else }}
   clusterResourceWhitelist: []
   {{- end }}
-  namespaceResourceBlacklist:
+  namespaceResourceWhitelist:
     - group: ""
-      kind: ResourceQuota
+      kind: Pod
     - group: ""
-      kind: LimitRange
-    - group: networking.k8s.io
-      kind: NetworkPolicy
-    - group: rbac.authorization.k8s.io
-      kind: Role
-    - group: rbac.authorization.k8s.io
-      kind: RoleBinding
+      kind: Service
+    - group: ""
+      kind: ConfigMap
+    - group: ""
+      kind: Secret
+    - group: ""
+      kind: PersistentVolumeClaim
+    - group: ""
+      kind: ServiceAccount
+    - group: apps
+      kind: Deployment
+    - group: apps
+      kind: StatefulSet
+    - group: apps
+      kind: ReplicaSet
+    - group: batch
+      kind: Job
+    - group: batch
+      kind: CronJob
+    - group: autoscaling
+      kind: HorizontalPodAutoscaler
+    - group: policy
+      kind: PodDisruptionBudget
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+    - group: gateway.networking.k8s.io
+      kind: GRPCRoute
+    - group: external-secrets.io
+      kind: ExternalSecret
+    - group: keda.sh
+      kind: ScaledObject
+    - group: http.keda.sh
+      kind: InterceptorRoute
+    - group: argoproj.io
+      kind: Application
+    - group: argoproj.io
+      kind: ApplicationSet
   roles:
     - name: admin
       description: {{ printf "Full control of tenant %s Applications" .Values.tenant | quote }}
