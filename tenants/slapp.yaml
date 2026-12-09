@@ -4,3 +4,8 @@
 # app.slapp.cloud.2143.me, served by the tenant's wildcard listener.
 tenant: slapp
 size: small
+
+# The registry holds the server image. The platform must list `slapp` in
+# plat-nyc's registryTenants and be rebuilt first (dotfiles), or the Zot pod
+# waits for its volume forever; this turns the credentials and Zot on.
+registry: {enabled: true, node: plat-nyc, size: 5Gi}
