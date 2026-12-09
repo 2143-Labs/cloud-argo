@@ -534,7 +534,7 @@ nix shell --no-update-lock-file nixpkgs#openbao nixpkgs#jq nixpkgs#openssl nixpk
   -c bash scripts/github-app-openbao.sh <app-id> <path-to-key.pem>
 ```
 
-It refuses to run until the App is installed on `2143-Labs`, and warns while `SofiaOliva` is
+It refuses to run until the App is installed on `2143-Labs`, and warns while `chisato-labs` is
 missing. **Adding an installation:** install the App on the account, add one ExternalSecret to
 `platform/argocd-sso/github-app.yaml`, rerun the script (it writes a new KV version with the extra
 `installation-<account>` property), and refresh the Argo Secrets. **Rotating the key:** generate a
