@@ -288,12 +288,70 @@ Record the tenant on the operator board.
 |Quota or LimitRange|Change `size`, or override single keys in `quota`/`limitRange`, in `tenants/<t>.yaml` and merge. The quota is the tenant's total across all its namespaces. Check capacity first.|
 |More namespaces|The tenant declares them as `Namespace` files in `deploy/` (or `kubectl create ns t-<t>-<name>`), up to `maxNamespaces`. No platform change is needed unless the cap blocks them; raise `maxNamespaces` (1 to 10). A new namespace shares the tenant-wide quota.|
 |Bandwidth|Set or clear `bandwidth`. It is stamped on namespaces created afterwards; existing namespaces keep the old value, and recreating one deletes its volumes.|
-|New concrete hostname|Add it to `hostnames`. DNS is covered by the platform wildcard. A new listener and an HTTP-01 Certificate appear; on a wildcard tenant the listener is on Gateway `t-<t>-hosts`, which uses HTTP-01, so point the name's A records at both edge IPs first. To scale it to zero, also add it to `scaleToZero.hostnames`.|
+|New concrete hostname|Add it to `hostnames`. DNS is covered by the platform wildcard. A new listener and an HTTP-01 Certificate appear; on a wildcard tenant the listener is on Gateway `t-<t>-hosts`, which uses HTTP-01, so make the name resolve to both edge addresses first — see [Custom domains](#custom-domains); never hand-written `A` records. To scale it to zero, also add it to `scaleToZero.hostnames`.|
 |Turn on `wildcardTLS`|Set `wildcardTLS: true`; the home reconciler makes the two deSEC changes within five minutes. The Gateway's issuer annotation switches to DNS-01, because a Gateway carries one issuer annotation; concrete hostnames move to `t-<t>-hosts` (HTTP-01).|
 |Another member|Add them to the Pocket ID group `tenant-<t>-admin`. Nothing else; see [Adding or removing a member](#adding-or-removing-a-member).|
 |Another repository|Add its exact URL to `repos`.|
 |Private registry|1. dotfiles-platform: add the tenant to `registryTenants` on the node that should hold it and deploy (a fixed-size ext4 image at `/var/lib/tenant-registry/<t>`). 2. Set `registry: {enabled: true, node: <node>, size: <image size>}` in `tenants/<t>.yaml`. The tenant's OpenBao Job generates the credentials on the first sync and never overwrites them: `platform/registry-<t>/zot` (push, pull and cleaner passwords; ESO renders zot's htpasswd from them, read through the shared role `registry`) and the tenant's `kv/registry` (host, push and pull users and passwords), where the tenant reads them. Each tenant namespace that pulls needs the tenant's own ExternalSecret `registry-pull`, see [Pulling from a tenant registry](#pulling-from-a-tenant-registry). Above `cleanerThreshold` the oldest images are deleted, never the newest of a repository. To rotate, an admin runs `bao kv metadata delete -mount=platform registry-<t>/zot` and `bao kv metadata delete -namespace=t-<t> -mount=kv registry`, syncs `tenant-<t>`, then deletes the zot pod so the cleaner rereads its password.|
 |Node reinstalled with a new podCIDR|Update `edge.sources` in `charts/tenant/values.yaml`, following its comment. Otherwise the edge-to-pod path breaks on that node while intra-tenant traffic keeps working.|
+
+## Custom domains
+
+A tenant may serve a domain it owns outside `2143.me`. Two rules decide how:
+
+- that tenant's InterceptorRoutes may claim the name only if it is listed in
+  `scaleToZero.hostnames`, which requires the same name in `hostnames`,
+  `wildcardTLS: true`, `scaleToZero.enabled`, and no `2143.me` underneath it;
+- its certificate is HTTP-01 on `t-<t>-hosts`, so the name must reach the edge on
+  port 80 before the listener turns `Programmed`. `www` is a separate name, never
+  implied by the apex.
+
+### Connecting the domain (in the owner's DNS panel)
+
+The zone belongs to the domain's owner. Ours only needs the apex — and any `www`
+— to resolve to both edge addresses. Squarespace, the registrar most of our
+friends use, allows two workable shapes and neither is a hand-written `A` record:
+
+1. **`ALIAS @` to `cloud.2143.me`**, least work. Delete the "Squarespace
+   Defaults" preset first: its `A` records would otherwise round-robin against
+   the ALIAS, and its `HTTPS` record would keep sending browsers to Squarespace.
+   Squarespace requires DNSSEC to be off before an ALIAS can be added, so the
+   domain loses DNSSEC — in exchange the record follows `cloud.2143.me` through
+   every future edge change, which is the whole point.
+2. **Move the zone to deSEC and keep DNSSEC.** The owner creates a free deSEC
+   account, adds the domain and creates an API token, optionally restricted by a
+   token policy `{domain: <domain>, subname: null, type: null, perm_write: true}`
+   over a default `perm_write: false` (a fresh account holding one domain makes
+   even an unrestricted default token equivalent). They send us the token; we
+   write `A @` with both edge addresses plus any missing `TXT`; then they set
+   `ns1.desec.io`/`ns2.desec.org` in the panel and paste the `DS` record.
+   `user_override` is documented as not writable yet, so a token is the only way
+   to act inside someone else's zone.
+
+Never hand-write `A` records for a domain we serve. They pin today's addresses:
+the day the edge moves, the domain points at nothing, and a hand-written `A` set
+is indistinguishable from an ALIAS right up until then.
+
+`www.<domain>`, if wanted, needs its own entry in both `hostnames` and
+`scaleToZero.hostnames`, plus `CNAME www -> <domain>` (or, more robustly,
+`CNAME www -> cloud.2143.me`, which does not depend on the apex).
+
+### Checking it
+
+```bash
+dig +short A <domain> @1.1.1.1      # exactly the edge addresses, nothing else
+dig +short HTTPS <domain> @1.1.1.1  # empty
+dig +short AAAA <domain> @1.1.1.1   # empty
+```
+
+Resolvers cache a previous or negative answer for the zone's negative TTL (300 s
+on a Squarespace zone), so a new record takes a few minutes to appear everywhere.
+The cluster's own resolver can hold an old answer far longer; when cert-manager's
+self-check disagrees with public resolvers, a temporary `kube-system/coredns-custom`
+`hosts` entry covering the issuance window is the established workaround, and it
+must be removed afterwards. Before any of that, prove the name is admissible: an
+`InterceptorRoute` claiming a name that is not on the list is refused by
+admission, which a server-side dry run shows without creating anything.
 
 ## Pulling from a tenant registry
 
