@@ -506,7 +506,7 @@ namespace, and the tenant's AppProject `<t>` admits only the namespaces in its `
 per-repository git secret. The App `2143-cloud-argo` (id 6021526, owned by `2143-Labs`) has
 Contents read-only, Pull requests read-only and no webhook, and is installable on any account. It
 is installed on `2143-Labs` for the `tenant-*` repositories only (installation 188500127); the
-`SofiaOliva` install (`chisato.moe`) is separate. When a tenant repository is created, add it at
+`chisato-labs` install (`chisato.moe`) is separate. When a tenant repository is created, add it at
 https://github.com/organizations/2143-Labs/settings/installations/188500127, or its preview
 generator cannot read it — the reconciler cannot do that for you, because only the owning App's
 token may change its own installation. Its
@@ -515,15 +515,15 @@ credentials live in the KV entry `platform/argocd/github-app`:
 - `appID`;
 - `privateKey`, the App's PEM;
 - one `installation-<account>` property per installation, the account lowercased
-  (`installation-2143-labs`, `installation-sofiaoliva`).
+  (`installation-2143-labs`, `installation-chisato-labs`, `installation-sofiaoliva`).
 
 `platform/argocd-sso/github-app.yaml` renders that entry into Argo `repo-creds` Secrets, one per
-installation (`github-app-2143-labs`, `github-app-sofiaoliva`). A tenant ApplicationSet names one
-in `pullRequest.github.appSecretName`; Argo looks it up by name among the `repo-creds` Secrets in
-namespace `argocd`, so the Secret name matters and the URL only has to be unique. That URL
-(`https://pull-requests.github-app.invalid/<Account>`) matches no repository on purpose: Argo uses
-the App for the generator's metadata calls only, never to clone, and git access to `cloud-argo`
-and the tenant repositories does not depend on it.
+installation (`github-app-2143-labs`, `github-app-chisato-labs`, `github-app-sofiaoliva`). A
+tenant ApplicationSet names one in `pullRequest.github.appSecretName`; Argo looks it up by name
+among the `repo-creds` Secrets in namespace `argocd`, so the Secret name matters and the URL only
+has to be unique. That URL (`https://pull-requests.github-app.invalid/<Account>`) matches no
+repository on purpose: Argo uses the App for the generator's metadata calls only, never to clone,
+and git access to `cloud-argo` and the tenant repositories does not depend on it.
 
 **Write or refresh the KV entry** with `scripts/github-app-openbao.sh`, which logs in with OIDC,
 lists the App's installations and stores the App id, the key and one installation property per
