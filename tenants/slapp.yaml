@@ -1,0 +1,6 @@
+# Slapp: the signalling server for the friends' chat and voice app.
+# The workload lives in deploy/ of the tenant repository the home reconciler
+# creates (2143-Labs/tenant-slapp); the Tauri client reaches it over wss at
+# app.slapp.cloud.2143.me, served by the tenant's wildcard listener.
+tenant: slapp
+size: small
