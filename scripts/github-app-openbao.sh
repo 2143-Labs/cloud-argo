@@ -78,7 +78,7 @@ if ! jq -e 'type == "array"' >/dev/null <<<"$INSTALLS"; then
 fi
 
 # Argo needs one installation per tenant account: 2143-Labs for the tenant
-# repositories, SofiaOliva for chisato.moe. 2143-Labs is required; SofiaOliva
+# repositories, chisato-labs for chisato.moe. 2143-Labs is required; chisato-labs
 # may follow later (rerun this script then: it writes a new version with both).
 has_install() {
   jq -e --arg a "$1" 'any(.[]; (.account.login | ascii_downcase) == $a)' >/dev/null <<<"$INSTALLS"
@@ -87,8 +87,8 @@ if ! has_install 2143-labs; then
   echo "the App is not installed on 2143-Labs: install it there (all repositories) and rerun" >&2
   exit 1
 fi
-if ! has_install sofiaoliva; then
-  echo "note: not installed on SofiaOliva yet; writing 2143-Labs only. Rerun once Sofia installs it (only chisato.moe)." >&2
+if ! has_install chisato-labs; then
+  echo "note: not installed on chisato-labs yet; writing the installations found. Rerun once the App is installed there for chisato.moe." >&2
 fi
 
 echo "installations found:"
