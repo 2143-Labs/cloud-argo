@@ -60,6 +60,10 @@ jobs:
           NTFY_TOPIC_URL: ${{ secrets.NTFY_TOPIC_URL }}
         run: |
           [ -n "$NTFY_TOPIC_URL" ] || { echo "::warning::NTFY_TOPIC_URL is unset"; exit 0; }
-          curl -sS -H "Priority: high" -H "Tags: rotating_light" \
-            -d "cloud.2143.me DNS validation failed — ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
-            "$NTFY_TOPIC_URL"
+          # This topic has ntfy message templating enabled: a plain-text body is
+          # rejected with HTTP 400 / code 40042 and the alert is lost. Publish JSON
+          # instead, and use -f so a rejected publish fails the step rather than
+          # reporting success while the message went nowhere.
+          payload=$(jq -n --arg m "cloud.2143.me DNS validation failed — ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
+            '{message: $m, priority: 4, tags: ["rotating_light"]}')
+          curl -sSf -H "Content-Type: application/json" -d "$payload" "$NTFY_TOPIC_URL"
