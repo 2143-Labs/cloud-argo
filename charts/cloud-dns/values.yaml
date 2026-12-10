@@ -36,7 +36,3 @@ openbao:
   role: cloud-dns
   caConfigMap: openbao-ca
   caKey: ca.crt
-  caBundle: |
-    -----BEGIN CERTIFICATE-----
-    PLACEHOLDER
-    -----END CERTIFICATE-----
