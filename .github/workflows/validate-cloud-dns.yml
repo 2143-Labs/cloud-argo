@@ -13,6 +13,11 @@ on:
   schedule:
     - cron: "*/15 * * * *"
   workflow_dispatch:
+    inputs:
+      edges:
+        description: "Space-separated resolver addresses to check"
+        default: "2.25.220.79 31.132.60.154"
+        required: false
   pull_request:
     paths:
       - charts/cloud-dns/**
@@ -43,4 +48,18 @@ jobs:
           sudo apt-get install -y bind9-dnsutils
 
       - name: Validate
+        env:
+          # `inputs` is empty on the schedule and pull_request events, hence the
+          # default; the input exists so the failure path can be proven on demand.
+          EDGES: ${{ inputs.edges || '2.25.220.79 31.132.60.154' }}
         run: bash scripts/validate-cloud-dns.sh
+
+      - name: Notify on failure
+        if: failure()
+        env:
+          NTFY_TOPIC_URL: ${{ secrets.NTFY_TOPIC_URL }}
+        run: |
+          [ -n "$NTFY_TOPIC_URL" ] || { echo "::warning::NTFY_TOPIC_URL is unset"; exit 0; }
+          curl -sS -H "Priority: high" -H "Tags: rotating_light" \
+            -d "cloud.2143.me DNS validation failed — ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
+            "$NTFY_TOPIC_URL"
