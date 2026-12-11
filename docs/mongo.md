@@ -72,6 +72,23 @@ kubectl -n mongo exec mongo-rs0-0 -c backup-agent -- pbm status
 kubectl -n mongo exec mongo-rs0-0 -c backup-agent -- pbm list
 ```
 
+## TLS from inside the cluster
+
+The set runs PSMDB's default `tls.mode: preferSSL`, so it accepts both TLS and
+plaintext, and the operator's own connection string (`mongo-databaseadmin-conn-str`)
+carries `tls=true`. That TLS path does not work from a pod: clients that present
+the CA are closed by the server mid-handshake, measured 2026-12-11 with
+`mongosh` (with and without `--norc`), `mongosh --tlsCAFile=/etc/mongodb-ssl/ca.crt`
+and `mongodump --ssl --sslCAFile=/etc/mongodb-ssl/ca.crt`, all against
+`mongo-rs0-0`. The same connection string with `tls=true` removed connects on the
+first try, which is why `scripts/cutover-juush.sh` strips it for its one-shot
+restore inside the cluster network.
+
+Consequence for anything that connects from a pod — the app included: its URI
+must be smoke-tested before the cutover. If a driver hits the same wall, the URI
+for in-cluster consumers drops `tls=true` rather than adding a CA file that the
+server rejects.
+
 ## Restore drill
 
 Required for the cutover card, and again whenever the storage, the image or the
