@@ -1,0 +1,33 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: image-bumper
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  project: platform
+  source:
+    repoURL: https://github.com/2143-Labs/cloud-argo.git
+    targetRevision: main
+    # kustomize only because the script is a configMapGenerator source: the
+    # ConfigMap is built from platform/image-bumper/bump.sh, so the code that
+    # runs is the file a reader can open.
+    path: platform/image-bumper
+  destination:
+    server: https://kubernetes.default.svc
+    # namespace argocd on purpose. The App's private key already lives here (the
+    # repo-creds Secrets Argo CD uses for pull requests) and the ExternalSecret
+    # Store here is the only OpenBao role that may read it. A namespace of its
+    # own would need a second OpenBao role for the same key, which is more
+    # places for a credential to be copied to, not fewer.
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true

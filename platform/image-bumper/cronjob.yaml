@@ -1,0 +1,71 @@
+# CronJob only; the Secret it mounts is externalsecret.yaml.
+# Two minutes: the whole point is that a push ends up deployed without anyone
+# remembering to do it, and Argo CD then polls the tenant repository on its own
+# schedule, so the observable latency is a few minutes, not one.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: image-bumper
+  namespace: argocd
+spec:
+  schedule: "*/2 * * * *"
+  concurrencyPolicy: Forbid
+  # A missed cycle is corrected by the next one; do not replay a backlog.
+  startingDeadlineSeconds: 60
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 300
+      template:
+        metadata:
+          labels: {app: image-bumper}
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 999
+            runAsGroup: 999
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: bump
+              # The Argo CD image, deliberately: bash, git and openssl are in it
+              # and it is already on every node. Bump this with the control
+              # plane (bootstrap/argocd/install.yaml) so the two stay identical.
+              image: quay.io/argoproj/argocd:v3.5.2
+              command: ["/bin/bash", "/scripts/bump.sh"]
+              env:
+                - name: APP_ID
+                  valueFrom: {secretKeyRef: {name: image-bumper, key: appID}}
+                - name: INSTALL_2143_LABS
+                  valueFrom: {secretKeyRef: {name: image-bumper, key: installation-2143-labs}}
+                - name: INSTALL_SOFIAOLIVA
+                  valueFrom: {secretKeyRef: {name: image-bumper, key: installation-sofiaoliva}}
+                - {name: PRIVATE_KEY, value: /secrets/privateKey}
+                - {name: WORK, value: /tmp/image-bumper}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              resources:
+                requests: {cpu: 10m, memory: 64Mi}
+                limits: {cpu: 300m, memory: 256Mi}
+              volumeMounts:
+                - {name: script, mountPath: /scripts, readOnly: true}
+                - {name: app, mountPath: /secrets, readOnly: true}
+                - {name: tmp, mountPath: /tmp}
+          volumes:
+            - name: script
+              configMap: {name: image-bumper-script, defaultMode: 0555}
+            # 0444: the container runs as 999 and a Secret volume is owned by
+            # root, so 0400 would be unreadable. The pod is the only thing that
+            # can see it either way.
+            - name: app
+              secret:
+                secretName: image-bumper
+                defaultMode: 0444
+                items: [{key: privateKey, path: privateKey}]
+            - name: tmp
+              emptyDir: {sizeLimit: 64Mi}

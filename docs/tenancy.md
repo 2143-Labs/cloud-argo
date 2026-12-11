@@ -562,7 +562,9 @@ namespace, and the tenant's AppProject `<t>` admits only the namespaces in its `
 
 **The GitHub App.** A private repository needs a credential the generator can use without a
 per-repository git secret. The App `2143-cloud-argo` (id 6021526, owned by `2143-Labs`) has
-Contents read-only, Pull requests read-only and no webhook, and is installable on any account. It
+Contents read and write (write for the
+[image-bumper](#keeping-a-deployed-image-tag-current-the-image-bumper) only; Argo CD uses it for
+metadata), Pull requests read-only and no webhook, and is installable on any account. It
 is installed on `2143-Labs` for the `tenant-*` repositories only (installation 188500127); the
 `chisato-labs` install (`chisato.moe`) is separate. When a tenant repository is created, add it at
 https://github.com/organizations/2143-Labs/settings/installations/188500127, or its preview
@@ -618,6 +620,62 @@ tenant removes the finalizer itself, since they hold update on Applications in `
 ```bash
 kubectl -n t-<t>-argo patch application <name> --type=merge -p '{"metadata":{"finalizers":null}}'
 ```
+
+## Keeping a deployed image tag current: the image-bumper
+
+`platform/image-bumper` is one central CronJob in namespace `argocd` that keeps a tenant manifest's
+image tag equal to the newest build of the repository that publishes it. A push to the application
+repository then needs neither a credential in that repository nor a human editing the tenant's
+manifest: the platform writes the bump, with the App key it already holds.
+
+**The contract, declared in the tenant manifest** — there is no central list to drift:
+
+```yaml
+# image repo: <owner>/<name>
+...
+          image: registry.hamfie.cloud.2143.me/foo:1a2b3c4 # image tag
+```
+
+A file carrying the `# image tag` marker is managed; a file without it is never touched. A marker
+without an `# image repo:` line is an error the job reports, not a silent skip. One governed image
+per file, because the first matching `image:` line is the one rewritten.
+
+**What counts as "newest built".** The tag is the first seven characters of the image repository's
+`main` commit — what the tenant's workflow tags its image with — and it is deployed only once that
+build succeeded: the workflow pushes `refs/tags/build-<sha7>` after its image push, and the bumper
+waits for that ref. A failing build leaves the running image alone.
+
+**Timing.** The CronJob runs every two minutes; Argo CD then polls the tenant repository on its own
+schedule, so a push reaches the cluster in a few minutes. Argo acts on git revisions only, so a
+commit was always required before anything could restart.
+
+**Permissions.** Two things, both with the App `2143-cloud-argo` (id 6021526): reading `main` and
+the `build-<sha7>` tag of an image repository, and pushing the bump into a tenant repository. The
+App must therefore be installed on that repository (previous section) and listed in its ruleset
+bypass list — without the bypass the push is refused with `GH013 Repository rule violations found`:
+
+```bash
+rs=$(gh api repos/2143-Labs/tenant-<t>/rulesets --jq '.[0].id')
+gh api "repos/2143-Labs/tenant-<t>/rulesets/$rs" > /tmp/r.json
+jq '.bypass_actors += [{"actor_id":6021526,"actor_type":"Integration","bypass_mode":"always"}]' \
+  /tmp/r.json | gh api -X PUT "repos/2143-Labs/tenant-<t>/rulesets/$rs" --input -
+```
+
+The App has to be installed on the repository first; GitHub refuses a bypass entry for an
+integration the repository has not granted.
+
+**What it cannot see, and what a tenant still can.** The key never leaves the cluster: it is a
+Secret in namespace `argocd`, rendered by ESO from the platform KV entry, and neither a tenant
+namespace nor a tenant's CI can read it. A tenant can still edit the tag by hand (their commit wins
+until the next build) and can opt out by removing the marker — that is what makes the marker the
+unit of consent.
+
+**When it breaks.** `kubectl -n argocd logs job/image-bumper-<timestamp>`; the job logs one line per
+governed file every cycle, so a job that stopped acting is visible without guessing. `401` on the
+token call means the App key in `platform/argocd/github-app` is stale, `403`/`404` on the image
+repository means the App is not installed on it, and `GH013` on the push means the ruleset bypass
+entry is missing. `scripts/test-image-bumper.sh` exercises the whole file-handling path locally
+against bare repositories, with no cluster and no credentials.
 
 ## Adding or removing a member
 
