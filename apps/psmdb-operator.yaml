@@ -1,0 +1,37 @@
+# Percona Server for MongoDB operator 1.23.2, cluster-wide.
+#
+# Cluster-wide for the same reason as CNPG: the PerconaServerMongoDB resource
+# lives in the `mongo` namespace, not here, and a namespaced install would only
+# watch psmdb-system. The operator holds no data; the members' volumes do.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: psmdb-operator
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  project: platform
+  sources:
+    - repoURL: https://percona.github.io/percona-helm-charts
+      chart: psmdb-operator
+      targetRevision: 1.23.2
+      helm:
+        releaseName: psmdb-operator
+        valueFiles:
+          - $values/platform/psmdb/values.yaml
+    - repoURL: https://github.com/2143-Labs/cloud-argo.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: psmdb-system
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true

@@ -1,0 +1,66 @@
+# The 3-member replica set the apps on DOKS move onto (cards #467, #472).
+#
+# Pinned to Percona's 8.0 line on purpose. The live DOKS server is 9.0.8 and
+# Percona's operator does not run 9.0 (tested matrix: 6.0 / 7.0 / 8.0), so the
+# migration is a controlled downgrade. That downgrade was proven on 2026-12-11:
+# a mongodump of `juush` restored into this exact image with 137,092 documents,
+# 8 collections and 23 indexes, 0 failures. See card #472 for the record and
+# re-run the gate on the final dump at cutover time.
+#
+# One member per node. The third lands on plat-home, which is why the `mongo`
+# namespace carries 2143.me/home-allowed=true (platform/mongo/namespace.yaml)
+# and why the replset tolerates the home taint.
+apiVersion: psmdb.percona.com/v1
+kind: PerconaServerMongoDB
+metadata:
+  name: mongo
+  namespace: mongo
+spec:
+  crVersion: 1.23.1
+  image: percona/percona-server-mongodb:8.0.32-14
+  imagePullPolicy: IfNotPresent
+
+  # The operator may roll a member to apply a spec change, but it must never
+  # start a server-version upgrade on its own. The version is ours to change.
+  updateStrategy: SmartUpdate
+  upgradeOptions:
+    apply: disabled
+
+  replsets:
+    - name: rs0
+      size: 3
+
+      # The only way one member lands on plat-home rather than two on a cloud
+      # node: every member needs a different hostname.
+      affinity:
+        antiAffinityTopologyKey: kubernetes.io/hostname
+
+      # A drain may take one member; the set keeps quorum on the other two.
+      podDisruptionBudget:
+        maxUnavailable: 1
+
+      resources:
+        requests:
+          cpu: 200m
+          memory: 512Mi
+        limits:
+          cpu: "1"
+          memory: 2Gi
+
+      # local-path: one volume per member on the node it runs on. 10 GiB each
+      # against a ~50 MB dataset - the size is headroom, not a requirement, and
+      # the replica set, not the storage layer, is the redundancy. Losing a
+      # node loses that member's disk; the set recovers from the other two.
+      volumeSpec:
+        persistentVolumeClaim:
+          storageClassName: local-path
+          accessModes: [ReadWriteOnce]
+          resources:
+            requests:
+              storage: 10Gi
+
+      tolerations:
+        - key: 2143.me/home
+          operator: Equal
+          value: "true"
+          effect: NoSchedule

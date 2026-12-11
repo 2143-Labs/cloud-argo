@@ -1,0 +1,13 @@
+# The third replica-set member runs on plat-home, and platform/policy/home-opt-in.yaml
+# only admits a pod that tolerates the 2143.me/home taint when its namespace
+# carries this label. The label is platform-owned: a tenant namespace cannot
+# have it (tenant-no-home-label), and a tenant cannot edit a Namespace at all.
+#
+# This is a platform namespace, so the tenant NetworkPolicy/PSA machinery does
+# not apply to it.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: mongo
+  labels:
+    2143.me/home-allowed: "true"

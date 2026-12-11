@@ -130,11 +130,12 @@ Argo CD syncs `apps/` from the `root` Application. Waves run in order:
 |-5|`capsule`, `cluster-issuers` (selfsigned, HTTP-01)|
 |-4|`openbao`|
 |-3|`external-secrets`|
-|-2, -1|`cnpg`, `cnpg-barman-plugin`|
+|-2, -1|`cnpg`, `cnpg-barman-plugin`, `psmdb-operator`|
 |0|`argocd-sso`, `openbao-route`|
 |1|`desec-webhook`, `headscale`, `openbao-snapshots`, `observability`|
 |2|`cluster-issuers-dns01`, `kube-state-metrics`|
 |3|`alloy`|
+|4|`mongo` (needs the PSMDB operator from wave -2)|
 |5|`whoami`, `tenants` (ApplicationSet: one `tenant-<name>` per `tenants/*.yaml`)|
 
 Capsule and capsule-proxy run on the cloud nodes. Capsule owns tenant namespaces: a tenant creates
@@ -184,6 +185,10 @@ no platform Grafana or Mimir here.
   node is down, and lost with the node.
 - Durability comes from the application:
   - Databases use CloudNativePG with replicas on both cloud nodes, plus object-store backups.
+  - The exception is the MongoDB replica set in `mongo` (Percona operator, wave 4). MongoDB has no
+    CNPG equivalent, so it is a 3-member replica set with one member per node - the third on
+    `plat-home`, which the namespace's `2143.me/home-allowed` label admits. Its members' volumes are
+    local-path like everything else, and object-store backups are not wired yet (card #472).
   - Other state should be rebuildable or backed up by the tenant.
 - Tenants get `requests.storage` and a PVC count through their quota. Tell every tenant about
   local-path when they are onboarded; their repo README states it.
