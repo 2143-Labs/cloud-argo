@@ -17,6 +17,7 @@ same Applications that serve traffic.
 | OpenBao | chart 0.30.8 / image `quay.io/openbao/openbao:2.6.2` | https://github.com/openbao/openbao-helm |
 | External Secrets Operator | chart 2.15.0 / app v2.15.0 | https://github.com/external-secrets/external-secrets/releases/tag/v2.15.0 |
 | CloudNativePG operator | chart 0.29.2 / app 1.30.2 | https://github.com/cloudnative-pg/cloudnative-pg |
+| Percona Server for MongoDB operator | chart 1.23.2 / app 1.23.1 (manages MongoDB `8.0.32-14`) | https://github.com/percona/percona-helm-charts |
 | Barman Cloud plugin (CNPG-I) | chart 0.9.0 / app v0.16.0 | https://github.com/cloudnative-pg/plugin-barman-cloud |
 | OpenBao snapshot agent | 0.4.4 | https://github.com/openbao/openbao-snapshot-agent/releases/tag/v0.4.4 |
 | headscale | 0.29.7 | https://github.com/juanfont/headscale/releases/tag/v0.29.7 |

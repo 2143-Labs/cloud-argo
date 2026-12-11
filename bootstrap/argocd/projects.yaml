@@ -20,6 +20,8 @@ spec:
     - https://openbao.github.io/openbao-helm
     - https://charts.external-secrets.io
     - https://cloudnative-pg.github.io/charts
+    # Percona Server for MongoDB operator (apps/psmdb-operator.yaml).
+    - https://percona.github.io/percona-helm-charts
     # deSEC DNS-01 webhook, read at a pinned commit from its git repo.
     - https://github.com/2143-Labs/cert-manager-webhook-desec.git
     - https://projectcapsule.github.io/charts

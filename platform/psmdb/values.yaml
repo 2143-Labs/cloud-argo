@@ -1,0 +1,20 @@
+# Percona Server for MongoDB operator 1.23.2 (app 1.23.1), cluster-wide.
+#
+# The operator is control plane only; every byte of data lives in the members'
+# volumes in the `mongo` namespace. It runs on the cloud nodes because
+# plat-home is reserved for the replica-set member that has to be there.
+watchAllNamespaces: true
+
+# Percona telemetry is on by default and reports the deployment inventory.
+# Nothing about this cluster is theirs to collect.
+disableTelemetry: true
+
+nodeSelector:
+  2143.me/site: cloud
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    memory: 512Mi

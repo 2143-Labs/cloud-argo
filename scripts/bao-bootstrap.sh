@@ -84,7 +84,7 @@ fi
 # auth/oidc/config and platform/openbao/tenant-oidc, and a wrong value locks
 # every human admin out (the only remaining path is a generate-root with
 # recovery shares). It is a fresh-bootstrap tool only.
-NAMESPACES="cert-manager argocd headscale openbao cnpg-system cloud-dns"
+NAMESPACES="cert-manager argocd headscale openbao cnpg-system cloud-dns mongo"
 
 say() { printf '%s\n' "$*"; }
 
