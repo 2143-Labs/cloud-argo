@@ -1,0 +1,19 @@
+# The cluster CA, committed per consumer namespace (public certificate, no
+# private key). Source: kubectl -n openbao get secret openbao-ca -o jsonpath={.data.ca\\.crt}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: openbao-ca
+  namespace: mongo
+data:
+  ca.crt: |
+    -----BEGIN CERTIFICATE-----
+    MIIBbjCCARSgAwIBAgIUf1k1qA7ENXQRc5RcGq0o9aYu/cgwCgYIKoZIzj0EAwIw
+    FTETMBEGA1UEAxMKb3BlbmJhby1jYTAeFw0yNjExMjgxMDM0MTlaFw0zNjExMjUx
+    MDM0MTlaMBUxEzARBgNVBAMTCm9wZW5iYW8tY2EwWTATBgcqhkjOPQIBBggqhkjO
+    PQMBBwNCAAR8gbCIXq/wotgw175hNganNwBwUrfVegJADWb0JUivaPJMv11RhUVb
+    njUJ9nPY/iyAlUw6ha4d5KX2kiST5mSbo0IwQDAOBgNVHQ8BAf8EBAMCAqQwDwYD
+    VR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQUeeb6iSf5nSJ6KTLnHESPOh7OuQYwCgYI
+    KoZIzj0EAwIDSAAwRQIhAKxWCG7q0HcpDPZbXF4QgGkt25UCuJtjxTwxEvHS7Amt
+    AiBHZ57a/SJG04rU/28/lGkym3EidGYRn+FSV6otVov1jA==
+    -----END CERTIFICATE-----

@@ -26,6 +26,23 @@ spec:
   upgradeOptions:
     apply: disabled
 
+  # The application's user. The password comes from OpenBao through the
+  # ExternalSecret in this directory; until that path is seeded the operator
+  # reports the user as pending and leaves the replica set alone.
+  #
+  # `juush` is the only application database (the app's DB env carries the
+  # full URI, so the database name is not pinned in the CR); readWrite there
+  # covers the index creation Mongoose does at startup.
+  users:
+    - name: john2143
+      db: admin
+      passwordSecretRef:
+        name: mongo-appuser
+        key: password
+      roles:
+        - db: juush
+          name: readWrite
+
   replsets:
     - name: rs0
       size: 3
