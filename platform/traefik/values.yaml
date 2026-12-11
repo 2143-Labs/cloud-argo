@@ -58,6 +58,10 @@ ports:
     forwardedHeaders:
       trustedIPs:
         - 127.0.0.1/32
+    # Fluxer uploads need more than Traefik's 60s default (docs.fluxer.com/operator/platforms/k3s).
+    transport:
+      respondingTimeouts:
+        readTimeout: 600s
   metrics:
     port: 9100
     hostIP: 127.0.0.1
