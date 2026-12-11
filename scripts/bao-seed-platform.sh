@@ -9,7 +9,7 @@
 # Each value is read from the terminal with echo off and written without a
 # trailing newline; nothing reaches argv, history or the screen. Re-running
 # overwrites. To (re)seed only some entries, name them:
-#   sh /tmp/bao-seed-platform.sh desec argocd headscale openbao-b2 cnpg-b2
+#   sh /tmp/bao-seed-platform.sh desec argocd headscale openbao-b2 cnpg-b2 mongo-appuser mongo-b2
 #
 # Exception: platform/cloud-dns/dnssec (property `private`, the cloud.2143.me
 # DNSSEC CSK) is NOT seeded here. The key is generated on workstation tmpfs by
@@ -55,11 +55,18 @@ seed() {
       store put cnpg-system/b2 AWS_ACCESS_KEY_ID "B2 keyID of the cnpg/platform/ key"
       store patch cnpg-system/b2 AWS_SECRET_ACCESS_KEY "B2 applicationKey of the cnpg/platform/ key"
       ;;
-    *) echo "error: unknown entry '$1' (desec argocd headscale openbao-b2 cnpg-b2)" >&2; exit 1 ;;
+    mongo-appuser)
+      store put mongo/appuser password "MongoDB password for the john2143 app user"
+      ;;
+    mongo-b2)
+      store put mongo/b2 AWS_ACCESS_KEY_ID "B2 keyID of the mongo/ key"
+      store patch mongo/b2 AWS_SECRET_ACCESS_KEY "B2 applicationKey of the mongo/ key"
+      ;;
+    *) echo "error: unknown entry '$1' (desec argocd headscale openbao-b2 cnpg-b2 mongo-appuser mongo-b2)" >&2; exit 1 ;;
   esac
 }
 
-if [ "$#" -eq 0 ]; then set -- desec argocd headscale openbao-b2 cnpg-b2; fi
+if [ "$#" -eq 0 ]; then set -- desec argocd headscale openbao-b2 cnpg-b2 mongo-appuser mongo-b2; fi
 for e in "$@"; do seed "$e"; done
 
 # Presence check: prints key names and value lengths, never values.
@@ -67,7 +74,9 @@ echo
 echo "Check (key: length):"
 for pk in cert-manager/desec:token argocd/oidc:clientSecret headscale/oidc:clientSecret \
   openbao/b2-snapshots:AWS_ACCESS_KEY_ID openbao/b2-snapshots:AWS_SECRET_ACCESS_KEY \
-  cnpg-system/b2:AWS_ACCESS_KEY_ID cnpg-system/b2:AWS_SECRET_ACCESS_KEY; do
+  cnpg-system/b2:AWS_ACCESS_KEY_ID cnpg-system/b2:AWS_SECRET_ACCESS_KEY \
+  mongo/appuser:password \
+  mongo/b2:AWS_ACCESS_KEY_ID mongo/b2:AWS_SECRET_ACCESS_KEY; do
   n=$(bao kv get -field="${pk#*:}" "platform/${pk%%:*}" 2>/dev/null | wc -c) || n=0
   printf '  platform/%s %s: %s\n' "${pk%%:*}" "${pk#*:}" "$( [ "$n" -gt 0 ] && echo "$n chars" || echo MISSING )"
 done
