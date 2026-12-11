@@ -1,0 +1,10 @@
+# John's own apps: Fluxer at chat.john.cloud.2143.me (t-john-fluxer) and the
+# slapp signalling server at slapp.john.cloud.2143.me (t-john-slapp).
+# repos is set, so the home reconciler neither creates nor invites to the repo.
+tenant: john
+size: large
+repos:
+  - https://github.com/2143-Labs/tenant-john.git
+  - ghcr.io/fluxerapp/charts
+quota:
+  storage: 50Gi
