@@ -49,7 +49,7 @@ client secret and the RBAC policy (`policy.default: ""`,
 - Pocket ID client `cloud-argocd`
   (`b3a1409e-f402-4de7-8f9a-2afd73b5c491`): confidential, redirect URI
   `https://argo.cloud.2143.me/auth/callback`.
-- `argo.cloud.2143.me` resolves (the `*.cloud.2143.me` A records cover it).
+- `argo.cloud.2143.me` resolves (the zone's `*` record covers it).
 
 **Already done (2026-11-28), no placeholder left:**
 
@@ -146,8 +146,9 @@ token, which lives in OpenBao at `platform/cert-manager/desec` (property
   namespace `cert-manager`, which may read `platform/data/cert-manager/*` only.
 - `platform/cert-manager/desec` seeded with `token`: a deSEC API token whose
   default policy is no-write, plus one TXT write policy per
-  `_acme-challenge.<name>.cloud` (owner step). A wildcard tenant adds its own
-  policy (docs/tenancy.md, onboarding step 3). Seed it with
+  `_acme-challenge.<name>.acme` — the CNAME target in the parent zone, created
+  by the `cloud-tenants` reconciler from the tenant files ([dns.md](dns.md)).
+  Seed it with
   `scripts/bao-seed-platform.sh desec` (header shows how to run it in the
   pod): it reads with echo off and stores without the trailing newline that
   `bao kv put token=-` would keep.
@@ -274,20 +275,21 @@ therefore defaults `wildcardTLS: false` and serves only the reviewed
 - The OpenBao CA in `charts/tenant/values.yaml` (`openbao.caBundle`) is already
   the real certificate, so a tenant file needs nothing for the SecretStores to
   trust OpenBao.
-- An explicit A record for `*.<tenant>.cloud.2143.me`, pointing at
-  `2.25.220.79` and `31.132.60.154`. The platform's `*.cloud.2143.me` record
-  does cover names at any depth. But during every issuance the challenge TXT
-  record makes `<tenant>.cloud.2143.me` an existing name, and the platform
-  wildcard then stops answering below it.
+- A zone record of the tenant's own. Both it and the challenge CNAME are
+  generated from the Gateway, so nothing is typed into deSEC ([dns.md](dns.md)).
+  The explicit `*.<tenant>` record matters because during every issuance the
+  challenge TXT makes `<tenant>.cloud.2143.me` an existing name, and the
+  platform `*` then stops answering below it.
 - A TXT write policy on the cert-manager token for
-  `_acme-challenge.<tenant>.cloud`.
+  `_acme-challenge.<tenant>.acme`, created by the `cloud-tenants` reconciler.
 
 **Steps**
 
-1. Add the wildcard record and the token policy (docs/tenancy.md, onboarding
-   step 3).
+1. Set `wildcardTLS: true` in `tenants/<tenant>.yaml` and merge.
 
-2. Set `wildcardTLS: true` in `tenants/<tenant>.yaml` and merge.
+   The zone generator adds `*.<tenant>.cloud` and `_acme-challenge.<tenant>.cloud`
+   within a cycle, and the `cloud-tenants` reconciler adds the `.acme` TXT policy
+   in its next window (docs/tenancy.md, onboarding step 3; [dns.md](dns.md)).
 
    The Gateway's `cert-manager.io/cluster-issuer` annotation switches from
    `letsencrypt-http01` to `letsencrypt-dns01` for **all** of that tenant's
@@ -295,7 +297,7 @@ therefore defaults `wildcardTLS: false` and serves only the reviewed
    in `hostnames` is then also issued by DNS-01; SOLVING that is fine, the
    names resolve publicly either way.
 
-3. Check:
+2. Check:
 
    ```bash
    kubectl -n traefik get certificate t-<tenant>-wildcard-tls
@@ -308,8 +310,9 @@ chart declares none (two Certificates for one Secret re-issue against each
 other).
 
 **Rollback:** set `wildcardTLS: false` and merge. The listener goes, the shim's
-Certificate goes with it, and the annotation returns to HTTP-01. Then remove
-the deSEC record and token policy.
+Certificate goes with it, and the annotation returns to HTTP-01. The zone
+generator drops the tenant's names on its next cycle; the only thing left to
+remove by hand is the `.acme` token policy.
 
 ## First real tenant (the canary)
 
@@ -363,7 +366,7 @@ revoked (`docs/openbao.md`).
 
 - `scripts/bao-bootstrap.sh` has run; `bao login -method=oidc -path=oidc`
   succeeds for a `platform-admins` member and lands on `platform-admin`.
-- `bao.cloud.2143.me` resolves (the `*.cloud.2143.me` A records cover it).
+- `bao.cloud.2143.me` resolves (the zone's `*` record covers it).
 - Traefik accepts a second Gateway on entrypoint 9443. The argocd-sso route
   makes the same assumption; if it was rejected there, apply the same fallback
   (move the listener to `platform/gateway/gateway.yaml`).
