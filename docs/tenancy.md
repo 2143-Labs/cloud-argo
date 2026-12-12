@@ -89,10 +89,14 @@ t-alice-argo    Argo only  platform-owned; Application root, alice's Application
   That includes reading and writing Secrets **in their own namespaces**, which are the tenant's
   own secrets, and nothing cluster-scoped. It does not cover cert-manager kinds, DaemonSets,
   NetworkPolicy writes, EndpointSlice writes or SecretStore writes.
-  CloudNativePG is granted: `clusters`, `objectstores`, `scheduledbackups` and `backups` in
-  `postgresql.cnpg.io`, all namespaced onto the tenant's own namespaces, so a tenant runs its own
-  Postgres with the operator doing the pod and PVC work. The operator is cluster-wide; the tenant
-  never reaches another tenant's `Cluster` or `ObjectStore`.
+  CloudNativePG is granted: `clusters`, `objectstores`, `scheduledbackups` and `backups`, all
+  namespaced onto the tenant's own namespaces, so a tenant runs its own Postgres with the operator
+  doing the pod and PVC work. The operator is cluster-wide; the tenant never reaches another
+  tenant's `Cluster` or `ObjectStore`. The kinds are also in the AppProject's
+  `namespaceResourceWhitelist`, which is an allow-list: adding a kind to
+  `platform/rbac/tenant-workloads.yaml` without adding it there gets the tenant a sync failure
+  reading "resource <group>:<Kind> is not permitted in project", which is how the first attempt
+  at this shipped.
 - **Quota:** one budget for the whole tenant, summed across all its namespaces and enforced at
   admission: `requests` and `limits` for CPU and memory, storage, PVCs, pods, Services, and counts
   of the objects the tenant creates. A ResourceQuota in each namespace draws on that budget, so a
