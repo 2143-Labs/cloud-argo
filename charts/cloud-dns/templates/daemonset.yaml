@@ -169,12 +169,12 @@ spec:
             limits: {cpu: 500m, memory: 256Mi}
           livenessProbe:
             exec:
-              command: ["pdns_control", "--socket-dir=/run/pdns", "ping"]
+              command: ["pdns_control", "--socket-dir=/run/pdns", "rping"]
             initialDelaySeconds: 10
             periodSeconds: 20
           readinessProbe:
             exec:
-              command: ["pdns_control", "--socket-dir=/run/pdns", "ping"]
+              command: ["pdns_control", "--socket-dir=/run/pdns", "rping"]
             initialDelaySeconds: 5
             periodSeconds: 10
           volumeMounts:
