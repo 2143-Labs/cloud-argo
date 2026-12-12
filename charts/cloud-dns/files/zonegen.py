@@ -39,7 +39,7 @@ HEALTH_URL = os.environ.get("HEALTH_URL", "https://whoami.cloud.2143.me/health")
 ADDRESSES = [a for a in os.environ.get("ADDRESSES", "").split(",") if a]
 RESERVED = set(
     os.environ.get(
-        "RESERVED", "argo bao net whoami kube ts acme ns1 ns2 www members"
+        "RESERVED", "argo bao net whoami kube ts acme ns1 ns2 www members livekit"
     ).split()
 )
 

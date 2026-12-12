@@ -27,7 +27,7 @@ addresses:
 # one of these is never rendered as a tenant (and the chart cannot create one:
 # tenant.validate refuses the same list).
 reserved:
-  [argo, bao, net, whoami, kube, ts, acme, ns1, ns2, www, members]
+  [argo, bao, net, whoami, kube, ts, acme, ns1, ns2, www, members, livekit]
 
 openbao:
   # The CSK lives at platform/cloud-dns/dnssec, written by hand from workstation

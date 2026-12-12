@@ -81,7 +81,7 @@ bao token revoke -self   # with the root token, not the OIDC token
 
 Names and keys only; values never enter git. Seed or rotate them with
 `scripts/bao-seed-platform.sh` (all, or name entries: `desec argocd headscale
-openbao-b2 cnpg-b2`); it prompts with echo off and stores values without the
+openbao-b2 cnpg-b2 livekit`); it prompts with echo off and stores values without the
 trailing newline a hand-typed `bao kv put key=-` would keep.
 
 | Path (KV v2, under `platform/`) | Keys | Used by |
@@ -91,6 +91,8 @@ trailing newline a hand-typed `bao kv put key=-` would keep.
 | `platform/headscale/oidc` | `clientSecret` | headscale OIDC (`apps/headscale.yaml`) |
 | `platform/openbao/b2-snapshots` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | hourly raft snapshots |
 | `platform/cnpg-system/b2` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | CNPG/Barman object store |
+| `platform/livekit/{bos-1,nyc-1,dc-1}` | `apiSecret` | the three Fluxer voice servers (`apps/livekit.yaml`, `docs/voice.md`) |
+| `platform/livekit/voice-rotate` | `adminApiKey`, `botToken` | `scripts/voice-rotate.py`, through Secret `livekit/voice-rotate` (`apps/livekit.yaml`) |
 
 Naming convention: `platform/<namespace>/<name>`. The OIDC client secret for
 `cloud-openbao` is *not* stored here; it is written straight into

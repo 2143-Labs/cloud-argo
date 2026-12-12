@@ -13,7 +13,7 @@ bad values file fails the render instead of creating a half-built tenant.
 {{- if gt (len .Values.tenant) 30 -}}
 {{- fail "tenant: keep .Values.tenant to 30 characters or fewer; namespace names are t-<tenant>-<name>" -}}
 {{- end -}}
-{{- if has .Values.tenant (list "argo" "bao" "net" "whoami" "kube" "ts" "acme" "ns1" "ns2" "www" "members") -}}
+{{- if has .Values.tenant (list "argo" "bao" "net" "whoami" "kube" "ts" "acme" "ns1" "ns2" "www" "members" "livekit") -}}
 {{- fail (printf "tenant: %q is reserved (platform hostname under cloud.2143.me or shared member group)" .Values.tenant) -}}
 {{- end -}}
 {{- if not (hasKey .Values.sizes .Values.size) -}}
