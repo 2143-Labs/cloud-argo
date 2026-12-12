@@ -65,6 +65,7 @@ def fail(message):
 
 class HTTPFailure(Exception):
     def __init__(self, method, url, status, detail):
+        self.status = status
         where = f"{method} {url} -> {status}" if status else f"{method} {url}"
         super().__init__(f"{where}: {detail}" if detail else where)
 
@@ -145,7 +146,7 @@ class Fluxer:
         try:
             channel = self.bot("GET", f"/channels/{channel_id}")
         except HTTPFailure as error:
-            if " -> 403:" in str(error) or " -> 404:" in str(error):
+            if error.status in (403, 404):
                 return False, None
             raise
         return True, (channel or {}).get("rtc_region")
@@ -290,14 +291,19 @@ def drain(client):
     # channels are pointed elsewhere.
     set_server(client, region, draining=True)
 
+    # A re-run after a crash keeps the first run's target and originals.
+    previous = {}
+    if os.path.exists(state_path(region)):
+        with open(state_path(region)) as handle:
+            previous = json.load(handle)
     counts = load_counts(client)
     candidates = [r for r in REGIONS if r != region]
-    target = min(
+    target = previous.get("target") or min(
         candidates,
         key=lambda r: (counts.get(SERVERS[r], 0), REGIONS.index(r)),
     )
 
-    moved, leftovers = [], []
+    moved, leftovers = list(previous.get("moved") or []), []
     for name in list_rooms(client.context, region):
         match = GUILD_ROOM.match(name)
         if not match:
@@ -309,8 +315,9 @@ def drain(client):
             leftovers.append(name)
             continue
         client.set_channel_region(channel_id, target)
-        moved.append({"channel_id": channel_id, "original": original})
-        write_state(region, target, moved)
+        if all(entry["channel_id"] != channel_id for entry in moved):
+            moved.append({"channel_id": channel_id, "original": original})
+            write_state(region, target, moved)
         print(f"channel {channel_id}: {original or 'automatic'} -> {target}")
 
     deadline = time.monotonic() + 30

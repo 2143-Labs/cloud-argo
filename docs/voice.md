@@ -126,7 +126,8 @@ and the number of voice states it carries.
    `rtc_region` to the target. A bot that is not in that guild (403/404) leaves
    the room as a leftover. The state file is rewritten after each success:
    `$XDG_STATE_HOME/voice-rotate/<region>.json` (default
-   `~/.local/state/voice-rotate/`), so a crash is resumable by hand.
+   `~/.local/state/voice-rotate/`). After a crash, run `drain` again: it keeps the
+   saved target and originals and only adds channels it has not moved yet.
 5. Polls the voice-state count for up to 30 s, then — if anything is still there
    — sets `is_active: false` so those leftovers land somewhere else when the
    server stops, and prints their room names.
