@@ -32,3 +32,5 @@ same Applications that serve traffic.
 | node-exporter | image `quay.io/prometheus/node-exporter:v1.13.1` | https://github.com/prometheus/node-exporter/releases/tag/v1.13.1 |
 | kube-state-metrics | chart 9.1.1 / app 2.20.0 | https://prometheus-community.github.io/helm-charts |
 | Alloy | chart 1.16.0 / app v1.22.0 | https://grafana.github.io/helm-charts |
+| CrowdSec (LAPI, AppSec, agent) | chart 0.24.3 / image `crowdsecurity/crowdsec:v1.8.3` (`image.tag` override; chart appVersion v1.8.2) | https://github.com/crowdsecurity/crowdsec/releases/tag/v1.8.3 |
+| CrowdSec Traefik bouncer plugin (`platform/traefik-plugin`) | v1.8.4 = `260caf88f0a70d74b3503678560c77f60f8c3b82`, tarball sha256 `de89108838a79be3fc58ee9827ad04c4cf244a70454e6f5c96946faa0fab23fc` (46 entries; rebuild: extract the commit's archive, then `tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=u+rwX,go+rX,go-w --exclude=./examples --exclude=./tests --exclude=./.github --exclude='*_test.go' -C <src> -cf - . \| gzip -n -9`) | https://github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/releases/tag/v1.8.4 |

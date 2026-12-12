@@ -79,12 +79,16 @@ fi
 # this script (see bao-seed-platform.sh): it is generated on workstation tmpfs
 # and written over HTTPS with an OIDC session.
 #
+# traefik: role `eso` in namespace traefik, policy eso-traefik, reading only the
+# CrowdSec bouncer key at platform/traefik/crowdsec-bouncer. traefik is here for
+# that one secret, not for Traefik itself, which has no other secret store.
+#
 # NEVER run this script against a live server whose root token has been
 # revoked: it prompts for the Pocket ID client id/secret and overwrites
 # auth/oidc/config and platform/openbao/tenant-oidc, and a wrong value locks
 # every human admin out (the only remaining path is a generate-root with
 # recovery shares). It is a fresh-bootstrap tool only.
-NAMESPACES="cert-manager argocd headscale openbao cnpg-system cloud-dns mongo livekit"
+NAMESPACES="cert-manager argocd headscale openbao cnpg-system cloud-dns mongo livekit crowdsec traefik"
 
 say() { printf '%s\n' "$*"; }
 

@@ -1,0 +1,115 @@
+# CrowdSec LAPI + AppSec for the cloud edge. The agent is the separate
+# DaemonSet in manifests/agent-daemonset.yaml; the chart's own agent is off.
+# Copied from 2143-Labs/argo workloads/crowdsec/values-prod.yaml: AppSec is
+# in-band virtual patching only (no outofband_rules: one 403, never a ban), and
+# bans are fixed 1m / 1h / 4h tiers (no duration_expr).
+# v1.8.3 over the chart's v1.8.2: it fixes 2 AppSec (WAF) bypasses and a
+# possible auth bypass in the HTTP datasource. 0.24.3 is still the newest chart.
+# Keep in sync with the agent image in manifests/agent-daemonset.yaml.
+image:
+  tag: v1.8.3
+# Let External Secrets own crowdsec-lapi-secrets instead of the chart
+# generating it. Setting externalSecret.name makes the chart skip its own
+# Secret (templates/lapi-secrets.yaml) and consume this one, so the
+# credential lives in OpenBao and ESO renders it under the same name —
+# no workload changes. Without this the chart and ESO both manage the
+# Secret and the chart wins on every sync.
+secrets:
+  externalSecret:
+    name: crowdsec-lapi-secrets
+agent:
+  enabled: false
+appsec:
+  enabled: true
+  acquisitions:
+    - source: appsec
+      listen_addr: "0.0.0.0:7422"
+      path: /
+      appsec_config: crowdsecurity/crs-vpatch
+      labels:
+        type: appsec
+  configs:
+    crs-vpatch.yaml: |
+      name: crowdsecurity/crs-vpatch
+      # In-band only: a vpatch match is one 403 for that request, never a ban.
+      # The out-of-band CRS pass was removed on 2026-11-28: it scored every request
+      # on CRS defaults (allowed methods GET HEAD POST OPTIONS) and turned six
+      # ordinary saves in 30 s into a 4 h IP ban on 45 hosts. CI keeps it out:
+      # scripts/validations/appsec-no-outofband.sh. docs/public-edge.md.
+      default_remediation: ban
+      inband_rules:
+        - crowdsecurity/base-config
+        - crowdsecurity/vpatch-*
+  env:
+    - name: COLLECTIONS
+      value: "crowdsecurity/appsec-virtual-patching crowdsecurity/appsec-crs"
+config:
+  # Order matters: the first matching profile wins (on_success: break).
+  # A first ban lasts one minute: long enough to stop an automated burst, short
+  # enough that a false positive costs a person almost nothing. A repeat ban lasts
+  # one hour.
+  #
+  # Fixed tiers, no duration_expr. Escalating on GetDecisionsSinceCount counts the
+  # community blocklist's decisions too, and CAPI refreshes them constantly, so the
+  # number it returns describes the world's opinion of an address, not ours.
+  # Measured 2026-11-29: it returned 62 for a Google Cloud address whose first local
+  # alert was minutes old, and that address got a 62-hour ban (alert 58215, decision
+  # 19146384); the edge's other local bans that day ran 2-26 h for the same reason.
+  # The community list already escalates the addresses that deserve it; a local ban
+  # only has to stop the burst in front of us.
+  profiles.yaml: |
+    name: edge_first_ban
+    filters:
+      - Alert.Remediation == true && Alert.GetScope() == "Ip" && GetDecisionsSinceCount(Alert.GetValue(), "30d") == 0
+    decisions:
+      - type: ban
+        duration: 1m
+    on_success: break
+    ---
+    name: edge_repeat_ban
+    filters:
+      - Alert.Remediation == true && Alert.GetScope() == "Ip"
+    decisions:
+      - type: ban
+        duration: 1h
+    on_success: break
+    ---
+    name: default_range_remediation
+    filters:
+      - Alert.Remediation == true && Alert.GetScope() == "Range"
+    decisions:
+      - type: ban
+        duration: 4h
+    on_success: break
+  config.yaml.local: |
+    api:
+      server:
+        auto_registration:
+          enabled: true
+          token: "${REGISTRATION_TOKEN}"
+          allowed_ranges:
+            - "127.0.0.1/32"
+            - "192.168.0.0/16"
+            - "10.0.0.0/8"
+            - "172.16.0.0/12"
+    db_config:
+      flush:
+        max_age: 30d
+        max_items: 20000
+lapi:
+  replicas: 1
+  # The Traefik plugin authenticates with this key. docker_start.sh registers
+  # bouncer "traefik" from BOUNCER_KEY_traefik when no bouncer of that name
+  # exists. It never updates an existing one: to rotate, delete the bouncer
+  # (cscli bouncers delete traefik) before the pod restarts.
+  env:
+    - name: BOUNCER_KEY_traefik
+      valueFrom:
+        secretKeyRef:
+          name: crowdsec-lapi-secrets
+          key: bouncerKey
+  persistentVolume:
+    data:
+      storageClassName: local-path
+    config:
+      storageClassName: local-path
