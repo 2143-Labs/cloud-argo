@@ -5,11 +5,47 @@
 # v2. Traefik therefore runs with hostNetwork but binds ONLY loopback: nothing
 # here is reachable from another host, and there is no Service at all.
 #
-# Chart 43.0.0 / Traefik v3.8.0 (newest stable at 2026-11-28).
+# Chart 43.2.0 / Traefik v3.8.2 (newest stable at 2026-12-12).
+image:
+  # Pinned past the chart default (v3.8.1). Bump with docs/versions.md.
+  tag: v3.8.2
+
 deployment:
   kind: DaemonSet
   # hostNetwork pods do not inherit cluster DNS unless told to.
   dnsPolicy: ClusterFirstWithHostNet
+
+  initContainers:
+    - name: plugin-copy
+      # busybox carries tar; the tarball is a cluster ConfigMap
+      # (platform/traefik-plugin), so this touches no node's store, only the
+      # image pull. The pod runs as uid 65532 (runAsNonRoot) and the emptyDir
+      # survives container restarts, so clear a previous partial extraction
+      # before writing again.
+      image: busybox:1.38.0
+      command: ["sh", "-c", "set -e; chmod -R u+rwX /plugins 2>/dev/null || true; rm -rf /plugins/* /plugins/.[!.]* 2>/dev/null || true; tar -xzf /src/plugin.tar.gz -C /plugins; test -f /plugins/go.mod"]
+      volumeMounts:
+        - name: crowdsec-bouncer-plugin-src
+          mountPath: /src
+          readOnly: true
+        - name: crowdsec-bouncer-plugin
+          mountPath: /plugins
+
+  additionalVolumes:
+    - name: crowdsec-bouncer-key
+      secret:
+        # Optional on purpose: a missing key can then only break gated routes,
+        # never hold the edge pod in ContainerCreating.
+        secretName: crowdsec-bouncer-key
+        optional: true
+    - name: ban-page
+      configMap:
+        name: traefik-ban-page
+    - name: crowdsec-bouncer-plugin-src
+      configMap:
+        name: crowdsec-bouncer-plugin-src
+    - name: crowdsec-bouncer-plugin
+      emptyDir: {}
 
 # One edge node at a time: with hostNetwork a surge pod would fight for the
 # same loopback ports on the same node.
@@ -68,16 +104,34 @@ ports:
     expose:
       default: false
 
+# JSON access log on stdout, read by the CrowdSec agent from the node's
+# /var/log/containers (platform/crowdsec/manifests/agent-config.yaml). The
+# crowdsecurity/traefik-logs parser has a JSON branch keyed on ClientHost and
+# RouterName, so the format is part of the contract, not a preference.
+# User-Agent is kept for the crowdsecurity/traefik bad-user-agent scenarios.
+accessLog:
+  enabled: true
+  format: json
+  fields:
+    headers:
+      names:
+        User-Agent: keep
+
 providers:
-  # Gateway API only: routes come from Gateway/HTTPRoute objects, not
-  # IngressRoute or Ingress. The chart's own CRDs are skipped in apps/traefik.yaml.
-  # Only for the OpenBao route's TraefikService/ServersTransport (re-encrypt
-  # with the private CA). Watched in ns openbao only, so no tenant can author
-  # an IngressRoute or Middleware that Traefik would act on.
+  # Gateway API for routes, plus the CRD provider for the handful of objects the
+  # Gateway API cannot express: the OpenBao route's TraefikService and
+  # ServersTransport (re-encrypt with the private CA), and the per-namespace
+  # CrowdSec bouncer Middleware.
+  #
+  # Listed namespaces only: openbao, and each platform namespace that opts into
+  # the gate. An HTTPRoute's ExtensionRef resolves in the route's own namespace,
+  # so that namespace must appear here. Never list a tenant namespace: it would
+  # let a tenant author a Middleware Traefik acts on.
   kubernetesCRD:
     enabled: true
     namespaces:
       - openbao
+      - landing
     allowCrossNamespace: false
     allowExternalNameServices: false
   kubernetesIngress:
@@ -104,6 +158,36 @@ ingressClass:
 
 api:
   dashboard: false
+
+experimental:
+  # Fail closed: if the plugin cannot load, Traefik exits (CrashLoopBackOff)
+  # instead of serving with every bouncer-gated router dropped (2026-10-16,
+  # docs/2026-10-16-traefik-plugin-outage.md in 2143-Labs/argo).
+  abortOnPluginFailure: true
+  # Source is a ConfigMap tarball extracted into an emptyDir by plugin-copy, so
+  # no node's store is involved and a start needs no DNS and no network. Home
+  # used a hostPath into /nix/store, which only a rebuilt node had.
+  # v3.8's default plugin runtime is Yaegi v1, the same as 3.7, so
+  # defaultRuntimeVersion is deliberately not set.
+  localPlugins:
+    bouncer:
+      type: localPath
+      moduleName: github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin
+      mountPath: /plugins-local/src/github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin
+      volumeName: crowdsec-bouncer-plugin
+
+additionalVolumeMounts:
+  - name: crowdsec-bouncer-key
+    mountPath: /etc/traefik/secrets
+    readOnly: true
+  # The page a blocked client sees (banFilePath on each bouncer Middleware). The
+  # plugin reads and parses that path inside New(), and Traefik runs with
+  # abortOnPluginFailure: true, so a Middleware may only set banFilePath once
+  # this mount is live on every node: the ConfigMap (wave -6) lands before this
+  # rollout, and the Middlewares come after it.
+  - name: ban-page
+    mountPath: /etc/traefik/ban-page
+    readOnly: true
 
 resources:
   requests:
