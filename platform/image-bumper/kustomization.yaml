@@ -1,0 +1,15 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - cronjob.yaml
+  - externalsecret.yaml
+# The script is a ConfigMap built from bump.sh, so the code that runs in the
+# cluster is exactly the file in git (and the one scripts/test-image-bumper.sh
+# exercises). disableNameSuffixHash keeps the name stable for the CronJob to
+# mount; the CronJob itself is reapplied by the same sync, so no stale script.
+configMapGenerator:
+  - name: image-bumper-script
+    files:
+      - bump.sh
+generatorOptions:
+  disableNameSuffixHash: true
