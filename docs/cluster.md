@@ -141,7 +141,7 @@ Argo CD syncs `apps/` from the `root` Application. Waves run in order:
 |2|`cluster-issuers-dns01`, `kube-state-metrics`|
 |3|`alloy`|
 |4|`mongo` (needs the PSMDB operator from wave -2)|
-|5|`whoami`, `tenants` (ApplicationSet: one `tenant-<name>` per `tenants/*.yaml`)|
+|5|`whoami`, `landing` (cloud.2143.me, CrowdSec-gated), `tenants` (ApplicationSet: one `tenant-<name>` per `tenants/*.yaml`)|
 |6|`livekit` (Fluxer voice; [voice.md](voice.md))|
 
 Capsule and capsule-proxy run on the cloud nodes. Capsule owns tenant namespaces: a tenant creates

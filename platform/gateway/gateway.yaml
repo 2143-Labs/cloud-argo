@@ -49,3 +49,23 @@ spec:
                 operator: In
                 values:
                   - whoami
+
+    - name: landing
+      protocol: HTTPS
+      port: 9443
+      hostname: cloud.2143.me
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: cloud-2143-me-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values:
+                  - landing
