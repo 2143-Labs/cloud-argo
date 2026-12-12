@@ -1,0 +1,211 @@
+# Fluxer voice: three LiveKit regions
+
+Fluxer at `https://chat.john.cloud.2143.me` (tenant `john`) runs with voice turned
+on and three standalone LiveKit servers of its own, one per platform node. Each
+server is a Fluxer *voice server* inside a Fluxer *region*; Fluxer places a
+channel's call on one of them and is the only thing that knows where it is.
+
+Nothing here is highly available. A room lives on exactly one server, so the
+point of three servers is not failover but geography — and, with the rotation
+below, the ability to take one down without dropping a call.
+
+## Layout
+
+| Region | Server id | Node | Signalling endpoint | Media address |
+|---|---|---|---|---|
+| `bos` | `bos-1` | `plat-bos` | `wss://bos.livekit.cloud.2143.me` | `2.25.220.79` TCP 7881 / UDP 7882 |
+| `nyc` | `nyc-1` | `plat-nyc` | `wss://nyc.livekit.cloud.2143.me` | `31.132.60.154` TCP 7881 / UDP 7882 |
+| `dc` | `dc-1` | `plat-home` | `wss://dc.livekit.cloud.2143.me` | home WAN (dynamic), TCP 7881 / UDP 7882, dst-nat'ed to `192.168.5.50`; LAN clients use `192.168.5.50` directly |
+
+The Application is `apps/livekit.yaml`; the objects are in `platform/livekit/`:
+
+- `externalsecret-<r>.yaml` — Secret `livekit-<r>`: the api_secret from OpenBao
+  plus the whole `livekit.yaml`, rendered by ESO. The config is not a ConfigMap
+  because only the Secret may hold the key.
+- `deployment-<r>.yaml` — one replica, `hostNetwork`, pinned to its node. Media
+  binds the node's own ports, so the pod shares the node's network namespace:
+  7881/tcp and 7882/udp are opened by the dotfiles module `nixos/platform/voice.nix`
+  and are public, 7880 is plain HTTP reached only over `wg-plat`.
+  `livekit-dc` also tolerates the `2143.me/home` taint (the namespace carries
+  `2143.me/home-allowed=true`) and runs a `wan-watch` sidecar.
+- `service-<r>.yaml`, `httproute-<r>.yaml`, `gateway.yaml` — the Gateway `livekit`
+  in namespace `traefik` has one HTTPS listener per region and cert-manager
+  issues each certificate (the gateway-shim creates them). The names need no DNS
+  change: `*.cloud.2143.me` already answers with both edges. The label before
+  `.cloud` is a tenant name, so `livekit` is in the reserved list.
+- `secretstore.yaml`, `serviceaccount-eso.yaml`, `openbao-ca.yaml` — ESO for this
+  namespace. The OpenBao role is `livekit`, named after the namespace.
+
+The namespace enforces PSA `privileged` because of `hostNetwork`; the home-opt-in
+admission policy is what requires the `2143.me/home-allowed` label.
+
+Fluxer's side of the contract, and the reason rotation is possible:
+
+- A channel's call is placed on one server. Fluxer health-checks every server
+  every 15 s and marks one down after two failures.
+- `draining: true` means no new calls; calls already there stay.
+- `is_active: false` means placement skips the server immediately.
+- Changing a channel's `rtc_region` makes Fluxer delete the room's server binding
+  and tell the clients about a new server. A client hot-swaps: it connects to the
+  new server, re-publishes mic, camera and screen-share tracks, then leaves the
+  old one. A swap that fails or takes longer than 10 s is aborted and the client
+  stays where it was.
+- DM calls, group calls, stage audience rooms and guilds without the bot cannot
+  be re-pointed. They are "leftovers": they stay on the server and reconnect by
+  themselves once it goes away.
+
+## Secrets
+
+All of them are read by External Secrets from OpenBao (`docs/openbao.md`), seeded
+with `scripts/bao-seed-platform.sh livekit`:
+
+| OpenBao path | Property | Becomes |
+|---|---|---|
+| `platform/livekit/bos-1` | `apiSecret` | Secret `livekit-bos`, key `apiSecret` and the `keys:` entry in `livekit.yaml` |
+| `platform/livekit/nyc-1` | `apiSecret` | same, server `nyc-1` |
+| `platform/livekit/dc-1` | `apiSecret` | same, server `dc-1` |
+| `platform/livekit/voice-rotate` | `adminApiKey` | Secret `voice-rotate`, used by `scripts/voice-rotate.py` |
+| `platform/livekit/voice-rotate` | `botToken` | same |
+
+The LiveKit api key *ids* are public and live in git: `fluxer-bos-1`,
+`fluxer-nyc-1`, `fluxer-dc-1`. They are what `fluxerd voice-config --id <r>-1`
+registered and what the `keys:` block must use. Only the secret is in OpenBao.
+
+**Rotating one server's api_secret** (also the fix if a key leaks):
+
+1. In `fluxer-0`, re-run that server's registration, which prints a new
+   `livekit.yaml` and rotates the secret in Fluxer:
+   ```fish
+   kubectl --context platform-admin -n t-john-fluxer exec fluxer-0 -- fluxerd voice-config --endpoint wss://bos.livekit.cloud.2143.me --region bos --id bos-1 --ip 2.25.220.79
+   ```
+   (`--soft-limit 50` instead of `--ip` for `dc`.)
+2. Seed the new 64-hex value: `scripts/bao-seed-platform.sh livekit` inside the
+   OpenBao pod, answer `bos-1:apiSecret` and leave the rest empty.
+3. `kubectl --context platform-admin -n livekit delete pod -l app.kubernetes.io/instance=livekit-bos`.
+   ESO refreshes the Secret within an hour; the delete is what makes the server
+   pick it up. Drain first if a call is likely (`Rotation` below).
+
+**The Admin API key expires** 365 days after it is created (admin panel →
+Configuration → Admin API Keys, name `voice-rotate`). When the script starts
+failing with 401, re-create the key with the same ACLs
+(`voice:region:list`, `voice:server:list`, `voice:server:update`,
+`gateway:memory_stats`), re-seed `voice-rotate:adminApiKey`, and delete the
+Secret so ESO refreshes at once:
+`kubectl --context platform-admin -n livekit delete secret voice-rotate`.
+
+## Rotation
+
+Rotation is on demand — before a node reboot and before a LiveKit upgrade, never
+on a schedule. Node to region: **`plat-bos` → `bos`, `plat-nyc` → `nyc`,
+`plat-home` → `dc`.**
+
+The script is `scripts/voice-rotate.py`, Python 3 standard library only, and
+reads its secrets from the cluster. Use a checkout of `main` (the script is not
+installed anywhere):
+
+```bash
+git -C ~/repos/cloud-argo fetch origin
+git -C ~/repos/cloud-argo worktree add --detach ~/repos/worktrees/cloud-argo-livekit-ops origin/main
+python3 ~/repos/worktrees/cloud-argo-livekit-ops/scripts/voice-rotate.py status
+# ... drain / restore ...
+git -C ~/repos/cloud-argo worktree remove ~/repos/worktrees/cloud-argo-livekit-ops
+```
+
+`status` prints one line per server: region, server id, `is_active`, `draining`
+and the number of voice states it carries.
+
+`drain <region>`:
+
+1. Refuses to run (exit 2, nothing changed) if any *other* server is draining or
+   inactive: one rotation at a time.
+2. Sets `draining: true` on that server, so no new call lands there.
+3. Picks the other region with the fewest voice states (`bos`, `nyc`, `dc` order
+   breaks ties) as the target.
+4. Lists the server's rooms through its own `ListRooms` API and, for every
+   `guild_<guild>_channel_<channel>` room, reads the channel and PATCHes its
+   `rtc_region` to the target. A bot that is not in that guild (403/404) leaves
+   the room as a leftover. The state file is rewritten after each success:
+   `$XDG_STATE_HOME/voice-rotate/<region>.json` (default
+   `~/.local/state/voice-rotate/`), so a crash is resumable by hand.
+5. Polls the voice-state count for up to 30 s, then — if anything is still there
+   — sets `is_active: false` so those leftovers land somewhere else when the
+   server stops, and prints their room names.
+6. Ends with `ready for maintenance: moved N channels to <target>, M leftovers`.
+
+Then do the maintenance, and once `kubectl --context platform-admin -n livekit get
+pod -l app.kubernetes.io/instance=livekit-<r>` is Ready:
+
+`restore <region>`:
+
+1. `https://<region>.livekit.cloud.2143.me/` must answer 200, or it aborts
+   (exit 2) — the pod is not really back.
+2. Sets `is_active: true, draining: false`.
+3. For each channel in the state file whose `rtc_region` is still the target,
+   PATCHes it back to what it was (automatic included). A channel somebody has
+   changed since is left alone and named. Then it deletes the state file.
+4. Ends with `restored <region>: N channels returned`.
+
+Room names are never deleted: a `ROOM_DELETED` event disables the client's
+auto-rejoin, which is exactly what a leftover needs.
+
+**Unplanned outage.** Nothing needs running. Fluxer marks the server down after
+two failed health checks; calls on it reconnect elsewhere on their own, and
+camera and screen share have to be restarted. `restore` is only for a rotation
+that was started by hand.
+
+**Hot-swap caveats.** Calls with an `e2ee_key` skip the hot-swap (the instance
+default `voice_e2ee_scope` is `guild_feature_only`, so they are off). If a
+client's swap fails, it stays on the old server and reconnects when that server
+goes away — the rotation still works, it just is not seamless for that client.
+
+## Upgrades
+
+One Deployment per PR, with a new image digest in `docs/versions.md` and the
+Deployment:
+
+1. `scripts/voice-rotate.py drain <region>`.
+2. Merge the image bump.
+3. Wait for the pod to be Ready, then `scripts/voice-rotate.py restore <region>`.
+
+Never bump all three at once: a rotation targets another *region*, so one server
+has to be healthy and undrained.
+
+## WAN changes
+
+`dc` sits behind the home router, so its media address is the WAN address, which
+changes when the ISP renumbers. LiveKit learns its external address once, at
+start (`rtc.use_external_ip: true`), so an unchanged config would keep
+advertising the old address.
+
+The `wan-watch` sidecar in `livekit-dc` polls `https://api.ipify.org` every five
+minutes and, when the address changes, kills the server inside the shared process
+namespace (`shareProcessNamespace: true`, `pkill -KILL -x livekit-server`). The
+container restarts in place and STUN discovers the new address. Calls on `dc`
+reconnect elsewhere on their own — same path as an unplanned outage, and camera
+and screen share need restarting.
+
+Its log is the record: `kubectl --context platform-admin -n livekit logs
+deploy/livekit-dc -c wan-watch` prints `WAN IP <address>` at start and
+`WAN IP changed <old> -> <new>; restarting livekit` on a renumber. If the
+sidecar reads nothing (busybox `wget` without TLS in the image), switch its URL to
+`http://api.ipify.org`.
+
+A renumber also needs the MikroTik rule to follow, which it does: the rule
+dst-nats to `192.168.5.50`, not to a WAN address.
+
+## Adding a guild
+
+A guild's calls only move seamlessly if the `voice-rotate` bot is in that guild,
+because `rtc_region` is changed with the bot's own credentials and requires
+`MANAGE_CHANNELS` + `UPDATE_RTC_REGION` there.
+
+Install it with the authorise URL below, one guild per authorisation
+(`9007199254741008` is exactly those two bits):
+
+```
+https://chat.john.cloud.2143.me/api/v1/oauth2/authorize?client_id=<application id>&scope=bot&permissions=9007199254741008
+```
+
+Without it, that guild's calls are leftovers on every rotation: they reconnect
+when the server stops, with camera and screen share to restart. The application
+id is under User Settings → Applications → `voice-rotate`.

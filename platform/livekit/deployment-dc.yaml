@@ -1,0 +1,106 @@
+# One LiveKit server for Fluxer voice, pinned to plat-home. hostNetwork because the
+# media ports are the node's own (docs/voice.md): 7881/tcp and 7882/udp are
+# published by the node firewall, and 7880 is plain HTTP that Traefik reaches
+# over wg-plat.
+#
+# Recreate, never RollingUpdate: two pods on the node would fight over 7880,
+# 7881 and 7882, and LiveKit keeps serving the rooms it has until SIGTERM+
+# grace, so a stop is a hand-off (drain first: docs/voice.md).
+#
+# The config comes from Secret livekit-dc (ExternalSecret, same name) so a
+# rotated api_secret is one `delete pod` away.
+# dc is the home node: it tolerates the 2143.me/home taint (the namespace carries
+# 2143.me/home-allowed), and it shares a process namespace with wan-watch so the
+# sidecar can restart the server when the home WAN address changes.
+#
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: livekit-dc
+  namespace: livekit
+  labels:
+    app.kubernetes.io/name: livekit
+    app.kubernetes.io/instance: livekit-dc
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: livekit-dc
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: livekit
+        app.kubernetes.io/instance: livekit-dc
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      # LiveKit stops accepting rooms on SIGTERM and waits for participants;
+      # the ceiling is Fluxer's, not ours (its clients reconnect elsewhere once
+      # the server is gone). Long enough for a drained server to finish a call.
+      terminationGracePeriodSeconds: 60
+      nodeSelector:
+        kubernetes.io/hostname: plat-home
+      # The home node is tainted; only namespaces labelled home-allowed may
+      # tolerate it (platform/policy/home-opt-in.yaml).
+      tolerations:
+        - key: 2143.me/home
+          operator: Equal
+          value: "true"
+          effect: NoSchedule
+      shareProcessNamespace: true
+      containers:
+        - name: livekit
+          image: livekit/livekit-server:v1.14.0@sha256:b0d5e14b41154c43a4b0128f58f82be2aa2ed1eaddbc4bb9aec2913b4fc23df2
+          args: ["--config", "/etc/livekit/livekit.yaml"]
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 7880
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              memory: 1Gi
+          volumeMounts:
+            - name: config
+              mountPath: /etc/livekit
+              readOnly: true
+        # LiveKit learns its external address once, at start (rtc.use_external_ip),
+        # so a home WAN renumber leaves it advertising the old address until it
+        # restarts. This sidecar polls the observed address every five minutes
+        # and kills the server when it changes; the container restarts in place
+        # and STUN picks up the new one. Calls on dc reconnect on their own
+        # (docs/voice.md, "WAN changes").
+        - name: wan-watch
+          image: livekit/livekit-server:v1.14.0@sha256:b0d5e14b41154c43a4b0128f58f82be2aa2ed1eaddbc4bb9aec2913b4fc23df2
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              first=""
+              while true; do
+                ip=$(wget -qO- -T 10 https://api.ipify.org 2>/dev/null || true)
+                case "$ip" in
+                  ""|*[!0-9.]*) ;;
+                  *) if [ -z "$first" ]; then first="$ip"; echo "WAN IP $ip"
+                     elif [ "$ip" != "$first" ]; then echo "WAN IP changed $first -> $ip; restarting livekit"; pkill -KILL -x livekit-server; first="$ip"; fi ;;
+                esac
+                sleep 300
+              done
+          resources:
+            requests:
+              cpu: 5m
+              memory: 16Mi
+            limits:
+              memory: 32Mi
+      volumes:
+        - name: config
+          secret:
+            secretName: livekit-dc
+            items:
+              - key: livekit.yaml
+                path: livekit.yaml

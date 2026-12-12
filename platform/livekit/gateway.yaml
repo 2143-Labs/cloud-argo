@@ -1,0 +1,79 @@
+# <region>.livekit.cloud.2143.me. A dedicated Gateway, like headscale's: the
+# `platform` Gateway is owned by the platform-gateway Application and two
+# Applications must not manage one object.
+#
+# One HTTPS listener per region, each with its own cert-manager-issued Secret
+# (HTTP-01 through the platform Gateway's :80 listener). The gateway-shim
+# creates the Certificates from these certificateRefs, so none is declared here
+# (docs/cluster.md invariant 7).
+#
+# Only namespace livekit may attach a route. The names are one DNS label under
+# cloud.2143.me, which is the tenant wildcard's shape, so steps 5's reserved
+# list keeps any tenant from generating a conflicting `livekit` zone.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: livekit
+  namespace: traefik
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-http01
+spec:
+  gatewayClassName: traefik
+  listeners:
+    - name: bos-https
+      protocol: HTTPS
+      port: 9443
+      hostname: bos.livekit.cloud.2143.me
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: bos-livekit-cloud-2143-me-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values:
+                  - livekit
+    - name: nyc-https
+      protocol: HTTPS
+      port: 9443
+      hostname: nyc.livekit.cloud.2143.me
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: nyc-livekit-cloud-2143-me-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values:
+                  - livekit
+    - name: dc-https
+      protocol: HTTPS
+      port: 9443
+      hostname: dc.livekit.cloud.2143.me
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: dc-livekit-cloud-2143-me-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values:
+                  - livekit
