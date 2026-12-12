@@ -1,0 +1,29 @@
+# zonegen may list Gateways in namespace traefik and nothing else. The chart
+# creates no ClusterRole: this is the whole of its authority.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: cloud-dns-zonegen
+  namespace: traefik
+  labels:
+    app.kubernetes.io/name: cloud-dns
+rules:
+  - apiGroups: ["gateway.networking.k8s.io"]
+    resources: ["gateways"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: cloud-dns-zonegen
+  namespace: traefik
+  labels:
+    app.kubernetes.io/name: cloud-dns
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: cloud-dns-zonegen
+subjects:
+  - kind: ServiceAccount
+    name: zonegen
+    namespace: cloud-dns

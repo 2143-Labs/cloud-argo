@@ -1,0 +1,38 @@
+# Pinned by digest: this runs on the edge nodes with hostNetwork and answers
+# every name under cloud.2143.me, so a silent tag move is not acceptable.
+pdnsImage: docker.io/powerdns/pdns-auth-51:5.1.7@sha256:a8e7fafd960caec0253d63cb0bac5ee0620d5e8ea34e942b023240f19fcdc556
+dnsdistImage: docker.io/powerdns/dnsdist-21:2.1.4@sha256:ec1347acec79e331b70516ca34a97f19f9f7e193fdd0010431278a9c21817d23
+pythonImage: docker.io/library/python:3.13.18-alpine3.24@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
+
+zone: cloud.2143.me
+
+# The two edges that answer. A third entry would need its own public address and
+# an entry in dnsdist.conf's NODE_NAME table.
+edgeNodes:
+  - name: plat-bos
+    address: 2.25.220.79
+  - name: plat-nyc
+    address: 31.132.60.154
+
+# Passed to ifurlup in the zone generator. whoami is GET/HEAD only since
+# cloud-argo #70, so a POST cannot poison it.
+healthUrl: https://whoami.cloud.2143.me/health
+
+# Public addresses the LUA health record reports as healthy.
+addresses:
+  - 2.25.220.79
+  - 31.132.60.154
+
+# Names the platform owns under the zone; a Gateway whose tenant label matches
+# one of these is never rendered as a tenant (and the chart cannot create one:
+# tenant.validate refuses the same list).
+reserved:
+  [argo, bao, net, whoami, kube, ts, acme, ns1, ns2, www, members]
+
+openbao:
+  # The CSK lives at platform/cloud-dns/dnssec, written by hand from workstation
+  # tmpfs (scripts/cloud-dns-keygen.sh + an OIDC session on the OpenBao UI).
+  secretPath: cloud-dns/dnssec
+  role: cloud-dns
+  caConfigMap: openbao-ca
+  caKey: ca.crt

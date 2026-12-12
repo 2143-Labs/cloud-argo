@@ -1,0 +1,336 @@
+# One pod per edge node. hostNetwork because dnsdist must answer on the node's
+# public :53 and PowerDNS is reached on loopback; nothing here talks to the
+# cluster network except the API (zonegen) and OpenBao (ESO side, not this pod).
+#
+# The zone and the key database live on hostPath so they survive a container
+# restart while the API server is unreachable: a node reboot with the control
+# plane down leaves that nameserver answering from disk.
+#
+# Volume isolation is deliberate and tight: the DNSSEC Secret is visible only to
+# the `keys` init, the key database only to init and pdns, the API token only to
+# the two zonegen stages, and dnsdist sees nothing but its own config.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: cloud-dns
+  labels:
+    app.kubernetes.io/name: cloud-dns
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: cloud-dns
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: cloud-dns
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      serviceAccountName: zonegen
+      automountServiceAccountToken: false
+      nodeSelector:
+        2143.me/edge: "true"
+      securityContext:
+        fsGroup: 953
+      initContainers:
+        # The hostPaths are created by kubelet as root. Hand them to the uid the
+        # rest of the pod runs as, then drop everything (FOWNER so the chmod also
+        # succeeds on a restart where they are already 953's).
+        - name: fix-perms
+          image: {{ .Values.pdnsImage }}
+          command:
+            - /bin/sh
+            - -c
+            - chown 953:953 /var/lib/pdns /var/lib/cloud-dns && chmod 0700 /var/lib/pdns /var/lib/cloud-dns
+          securityContext:
+            runAsUser: 0
+            runAsGroup: 0
+            runAsNonRoot: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+              add: [CHOWN, FOWNER]
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          volumeMounts:
+            - name: pdnsdb
+              mountPath: /var/lib/pdns
+            - name: zones
+              mountPath: /var/lib/cloud-dns
+        # First render. On an API failure this writes the base zone (apex plus
+        # wildcard) if there is none, and leaves an existing file alone.
+        - name: zonegen-once
+          image: {{ .Values.pythonImage }}
+          command: ["python", "/app/zonegen.py", "--once"]
+          env:
+            - name: ZONE_DIR
+              value: /zones
+            - name: HEALTH_URL
+              value: {{ .Values.healthUrl | quote }}
+            - name: ADDRESSES
+              value: {{ include "cloud-dns.addresses" . | quote }}
+            - name: RESERVED
+              value: {{ include "cloud-dns.reserved" . | quote }}
+          securityContext:
+            runAsUser: 953
+            runAsGroup: 953
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          volumeMounts:
+            - name: zones
+              mountPath: /zones
+            - name: zonegen-script
+              mountPath: /app
+              readOnly: true
+            - name: kube-api-access
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
+        # Import the CSK into the bind key database and fail closed if the key
+        # there does not match the DS this build expects. Numeric uid, so
+        # runAsNonRoot can verify it.
+        - name: keys
+          image: {{ .Values.pdnsImage }}
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              C=/etc/pdns-cloud; DB=/var/lib/pdns/dnssec.db; Z=cloud.2143.me
+              [ -s "$DB" ] || pdnsutil --config-dir=$C create-bind-db "$DB"
+              n=$(pdnsutil --config-dir=$C zone show $Z 2>/dev/null | grep -c '^ID = ' || true)
+              [ "$n" = 0 ] && pdnsutil --config-dir=$C zone import-key $Z /keys/csk.private active ksk published
+              out=$(pdnsutil --config-dir=$C zone show $Z)
+              [ "$(printf '%s\n' "$out" | grep -c '^ID = ')" = 1 ] || { echo "cloud-dns: expected exactly 1 key"; exit 1; }
+              printf '%s\n' "$out" | grep -qF "DS = $EXPECTED_DS" || { echo "cloud-dns: key in $DB does not match expected DS"; exit 1; }
+              printf '%s\n' "$out"
+          env:
+            - name: EXPECTED_DS
+              valueFrom:
+                configMapKeyRef:
+                  name: cloud-dns-config
+                  key: expected-ds
+          securityContext:
+            runAsUser: 953
+            runAsGroup: 953
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          volumeMounts:
+            - name: pdns-config
+              mountPath: /etc/pdns-cloud
+              readOnly: true
+            - name: zones
+              mountPath: /zones
+              readOnly: true
+            - name: pdnsdb
+              mountPath: /var/lib/pdns
+            - name: dnssec
+              mountPath: /keys
+              readOnly: true
+      containers:
+        - name: pdns
+          image: {{ .Values.pdnsImage }}
+          command:
+            - /usr/local/sbin/pdns_server
+            - --config-dir=/etc/pdns-cloud
+            - --guardian=no
+            - --daemon=no
+            - --disable-syslog
+            - --write-pid=no
+          securityContext:
+            runAsUser: 953
+            runAsGroup: 953
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          livenessProbe:
+            exec:
+              command: ["pdns_control", "--socket-dir=/run/pdns", "ping"]
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          readinessProbe:
+            exec:
+              command: ["pdns_control", "--socket-dir=/run/pdns", "ping"]
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          volumeMounts:
+            - name: pdns-config
+              mountPath: /etc/pdns-cloud
+              readOnly: true
+            - name: zones
+              mountPath: /zones
+              readOnly: true
+            - name: pdnsdb
+              mountPath: /var/lib/pdns
+            - name: run
+              mountPath: /run/pdns
+        # The image carries no file capabilities, so dnsdist starts as root,
+        # binds :53 and drops to pdns (953) itself. SETUID/SETGID are what make
+        # that drop possible; NET_BIND_SERVICE covers the bind on kernels where
+        # an unprivileged port range does not include 53.
+        - name: dnsdist
+          image: {{ .Values.dnsdistImage }}
+          command:
+            - /usr/local/bin/dnsdist
+            - --supervised
+            - --disable-syslog
+            - -u
+            - pdns
+            - -g
+            - pdns
+            - -C
+            - /etc/dnsdist/dnsdist.conf
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          securityContext:
+            runAsUser: 0
+            runAsGroup: 0
+            runAsNonRoot: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+              add: [NET_BIND_SERVICE, SETUID, SETGID]
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          volumeMounts:
+            - name: dnsdist-config
+              mountPath: /etc/dnsdist
+              readOnly: true
+        - name: zonegen
+          image: {{ .Values.pythonImage }}
+          command: ["python", "/app/zonegen.py"]
+          env:
+            - name: ZONE_DIR
+              value: /zones
+            - name: HEALTH_URL
+              value: {{ .Values.healthUrl | quote }}
+            - name: ADDRESSES
+              value: {{ include "cloud-dns.addresses" . | quote }}
+            - name: RESERVED
+              value: {{ include "cloud-dns.reserved" . | quote }}
+          securityContext:
+            runAsUser: 953
+            runAsGroup: 953
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          volumeMounts:
+            - name: zones
+              mountPath: /zones
+            - name: zonegen-script
+              mountPath: /app
+              readOnly: true
+            - name: kube-api-access
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
+        # bind-check-interval is the backstop; this makes a tenant change land in
+        # about five seconds instead of fifteen, without a full restart.
+        - name: reload
+          image: {{ .Values.pdnsImage }}
+          command:
+            - /bin/sh
+            - -c
+            - |
+              l=
+              while sleep 5; do
+                m=$(stat -c %Y /zones/cloud.2143.me.zone 2>/dev/null) || continue
+                [ "$m" = "$l" ] || { pdns_control --socket-dir=/run/pdns bind-reload-now cloud.2143.me && l=$m; }
+              done
+          securityContext:
+            runAsUser: 953
+            runAsGroup: 953
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          volumeMounts:
+            - name: zones
+              mountPath: /zones
+              readOnly: true
+            - name: run
+              mountPath: /run/pdns
+      volumes:
+        - name: zones
+          hostPath:
+            path: /var/lib/cloud-dns
+            type: DirectoryOrCreate
+        - name: pdnsdb
+          hostPath:
+            path: /var/lib/pdns
+            type: DirectoryOrCreate
+        - name: run
+          emptyDir: {}
+        - name: pdns-config
+          configMap:
+            name: cloud-dns-config
+            items:
+              - {key: pdns.conf, path: pdns.conf}
+              - {key: named.conf, path: named.conf}
+        - name: dnsdist-config
+          configMap:
+            name: cloud-dns-config
+            items:
+              - {key: dnsdist.conf, path: dnsdist.conf}
+        - name: zonegen-script
+          configMap:
+            name: cloud-dns-config
+            items:
+              - {key: zonegen.py, path: zonegen.py}
+        - name: dnssec
+          secret:
+            secretName: dnssec
+            defaultMode: 0440
+        - name: kube-api-access
+          projected:
+            defaultMode: 0440
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  expirationSeconds: 3607
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - {key: ca.crt, path: ca.crt}
+              - downwardAPI:
+                  items:
+                    - fieldRef:
+                        fieldPath: metadata.namespace
+                      path: namespace
