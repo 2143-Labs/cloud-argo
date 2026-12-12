@@ -1,0 +1,24 @@
+name: diag-runner
+on:
+  workflow_dispatch:
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Egress identity
+        run: |
+          echo "ipv4: $(curl -s -m 10 https://api.ipify.org)"
+          echo "ipv6: $(curl -s -m 5 -6 https://api64.ipify.org || echo none)"
+      - name: Reachability
+        run: |
+          for ip in 2.25.220.79 31.132.60.154; do
+            echo "== $ip tcp/443: $(curl -s -o /dev/null -m 8 -w '%{http_code}' --resolve argo.cloud.2143.me:443:$ip https://argo.cloud.2143.me/ || true)"
+            echo "== $ip tcp/22:  $(timeout 6 bash -c "exec 3<>/dev/tcp/$ip/22" 2>/dev/null && echo open || echo closed)"
+          done
+      - name: DNS on 53
+        run: |
+          sudo apt-get update -qq >/dev/null 2>&1; sudo apt-get install -y -qq dnsutils >/dev/null 2>&1
+          for ip in 2.25.220.79 31.132.60.154; do
+            echo "== $ip udp: $(dig +norec +time=4 +tries=1 @$ip cloud.2143.me SOA 2>&1 | grep -oE 'status: [A-Z]+|timed out' | head -1)"
+            echo "== $ip tcp: $(dig +norec +tcp +time=4 +tries=1 @$ip cloud.2143.me SOA 2>&1 | grep -oE 'status: [A-Z]+|timed out' | head -1)"
+          done
