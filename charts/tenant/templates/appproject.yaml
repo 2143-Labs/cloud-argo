@@ -100,6 +100,19 @@ spec:
       kind: GRPCRoute
     - group: external-secrets.io
       kind: ExternalSecret
+    # Postgres through CloudNativePG. The kinds must match the verbs granted in
+    # platform/rbac/tenant-workloads.yaml: this list is an allow-list, so a kind
+    # missing here is refused outright ("not permitted in project") no matter
+    # what the ServiceAccount may do. Backup is listed because a tenant may take
+    # a one-off backup of its own cluster, not only schedule them.
+    - group: postgresql.cnpg.io
+      kind: Cluster
+    - group: postgresql.cnpg.io
+      kind: ScheduledBackup
+    - group: postgresql.cnpg.io
+      kind: Backup
+    - group: barmancloud.cnpg.io
+      kind: ObjectStore
     - group: keda.sh
       kind: ScaledObject
     - group: http.keda.sh
