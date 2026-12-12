@@ -34,4 +34,5 @@ same Applications that serve traffic.
 | Alloy | chart 1.16.0 / app v1.22.0 | https://grafana.github.io/helm-charts |
 | CrowdSec (LAPI, AppSec, agent) | chart 0.24.3 / image `crowdsecurity/crowdsec:v1.8.3` (`image.tag` override; chart appVersion v1.8.2) | https://github.com/crowdsecurity/crowdsec/releases/tag/v1.8.3 |
 | busybox (Traefik `plugin-copy` init container) | 1.38.0 | https://hub.docker.com/_/busybox |
+| static-web-server (`platform/landing`) | `joseluisq/static-web-server:2.44.3` | https://github.com/static-web-server/static-web-server/releases/tag/v2.44.3 |
 | CrowdSec Traefik bouncer plugin (`platform/traefik-plugin`) | v1.8.4 = `260caf88f0a70d74b3503678560c77f60f8c3b82`, tarball sha256 `de89108838a79be3fc58ee9827ad04c4cf244a70454e6f5c96946faa0fab23fc` (46 entries; rebuild: extract the commit's archive, then `tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=u+rwX,go+rX,go-w --exclude=./examples --exclude=./tests --exclude=./.github --exclude='*_test.go' -C <src> -cf - . \| gzip -n -9`) | https://github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/releases/tag/v1.8.4 |

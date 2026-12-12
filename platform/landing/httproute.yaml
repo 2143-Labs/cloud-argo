@@ -1,0 +1,52 @@
+# Routes cloud.2143.me through the platform Gateway's `landing` listener. The
+# listener holds the certificate (Secret cloud-2143-me-tls in namespace traefik,
+# issued by letsencrypt-http01), so this route carries no TLS config of its own.
+#
+# Two filters: the CrowdSec gate first (ExtensionRef, resolved in this
+# namespace, which is why `landing` is in providers.kubernetesCRD.namespaces),
+# then the response headers. The page loads no script, no font and no image, so
+# default-src 'none' costs nothing and the inline <style> block is the only
+# allowance needed: the page has no user input, so inline CSS is not an
+# injection path.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: landing
+  namespace: landing
+spec:
+  parentRefs:
+    - name: platform
+      namespace: traefik
+      sectionName: landing
+  hostnames:
+    - cloud.2143.me
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+          method: GET
+        - path:
+            type: PathPrefix
+            value: /
+          method: HEAD
+      filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: traefik.io
+            kind: Middleware
+            name: crowdsec-bouncer
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            set:
+              - name: Content-Security-Policy
+                value: "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+              - name: X-Content-Type-Options
+                value: nosniff
+              - name: Referrer-Policy
+                value: no-referrer
+              - name: Cache-Control
+                value: public, max-age=300
+      backendRefs:
+        - name: landing
+          port: 80

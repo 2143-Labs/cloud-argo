@@ -1,0 +1,49 @@
+# cloud.2143.me: a static page with no JavaScript and no Anubis in front of it,
+# gated per route by CrowdSec (platform/landing/middleware.yaml). The page and
+# its gate ship together: an ungated copy of this page must never be public.
+#
+# Last wave that is not a tenant: it needs the Gateway (-7) and the issuer (-5)
+# for its certificate, CrowdSec (1) for the LAPI and AppSec behind the
+# Middleware, and the traefik-plugin ConfigMaps (-6) whose ban page the plugin
+# parses at startup.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: landing
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+spec:
+  project: platform
+  source:
+    repoURL: https://github.com/2143-Labs/cloud-argo.git
+    targetRevision: main
+    path: platform/landing
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: landing
+  ignoreDifferences:
+    # The Gateway API defaulting adds group/kind to parentRefs and weight to
+    # backendRefs; the same noise apps/headscale.yaml ignores.
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      jqPathExpressions:
+        - .spec.parentRefs[].group
+        - .spec.parentRefs[].kind
+        - .spec.rules[].backendRefs[].weight
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+
+    # The page runs unprivileged; restricted is the correct ceiling and is
+    # enforced rather than merely warned.
+    managedNamespaceMetadata:
+      labels:
+        pod-security.kubernetes.io/enforce: restricted
+        pod-security.kubernetes.io/enforce-version: latest

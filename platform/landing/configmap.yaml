@@ -1,0 +1,35 @@
+# The page itself. One ConfigMap, mounted read-only by the Deployment: the site
+# has no build step, no generated assets and no JavaScript.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: landing-site
+  namespace: landing
+data:
+  index.html: |
+    <!doctype html>
+    <html lang="en">
+    <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>cloud.2143.me</title>
+    <meta name="description" content="Hybrid cloud run by John2143.">
+    <style>
+    :root{color-scheme:light dark}
+    body{font:16px/1.6 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;max-width:38rem;margin:4rem auto;padding:0 1rem}
+    h1{font-size:1.25rem;margin:0 0 1rem}
+    ul{padding-left:1.25rem}
+    a{color:inherit}
+    </style>
+    </head>
+    <body>
+    <h1>cloud.2143.me</h1>
+    <p>Hybrid cloud run by <a href="https://2143.me">John2143</a>.</p>
+    <ul>
+    <li>2 cloud datacenters + 1 onsite</li>
+    <li>WireGuard mesh between sites, 10G fabric onsite</li>
+    </ul>
+    <p>Runs parts of Timestone, among other sites.</p>
+    <p>Tenants deploy with git push. Every tenant workload is sandboxed.</p>
+    </body>
+    </html>
