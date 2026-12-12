@@ -31,7 +31,7 @@ not rename it to .yaml.
 |`bandwidth`|no|Per-pod cap in and out, e.g. `250M`. Empty (the default) means none. Enforced by `platform/policy/tenant-bandwidth.yaml`; it is per pod, not a tenant total.|
 |`hostnames`|no|Reviewed public names, each with its own HTTP-01 certificate. Names under `cloud.2143.me` resolve through the platform wildcard record (docs/tenancy.md). With an empty list and `wildcardTLS: false` no Gateway is created - a tenant with no ingress is valid. On a `wildcardTLS` tenant these listeners are on a second Gateway, `t-<tenant>-hosts`, which carries the HTTP-01 issuer.|
 |`scaleToZero.hostnames`|no|Custom domains, each also in `hostnames`, routed to the shared KEDA interceptor and allowed as InterceptorRoute hosts for this tenant. Needs `wildcardTLS`, and must not be under `2143.me`. Make the name resolve to both edge addresses first — an `ALIAS` to `cloud.2143.me` or a deSEC zone, never hand-written `A` records (docs/tenancy.md, Custom domains).|
-|`wildcardTLS`|no|Serve `*.<tenant>.cloud.2143.me` with a DNS-01 wildcard certificate. On by default; the home reconciler makes the two deSEC changes it needs.|
+|`wildcardTLS`|no|Serve `*.<tenant>.cloud.2143.me` with a DNS-01 wildcard certificate. On by default; the delegated zone serves the wildcard from the Gateway and the home reconciler adds the `.acme` TXT policy the challenge CNAME needs ([docs/dns.md](../docs/dns.md)).|
 |`domain`|no|Default `cloud.2143.me`.|
 |`registry`|no|A private container registry run by the platform at `registry.<tenant>.<domain>`: `enabled`, `node`, `size` (default 5Gi) and `cleanerThreshold` (default 0.80). Needs `wildcardTLS` and a fixed-size volume on `node` from dotfiles-platform (`custom.platform.registryTenants`). Credentials are generated automatically into OpenBao (`kv/registry` for the tenant). The tenant makes its own pull Secret with an ExternalSecret; see docs/tenancy.md.|
 |`gitDeploy`|no|Argo CD Application `root` in `t-<tenant>-argo` that deploys `deploy/` of the tenant's first repository (recursive) and may create the tenant's namespaces declared there: `enabled` (default true), `path` (default `deploy`), `revision` (default `main`). See docs/tenancy.md.|
@@ -94,8 +94,8 @@ The procedures are in `docs/tenancy.md`. In short:
    file and merges it.
 2. The cloud cluster creates the Tenant, the AppProject, the Gateway and (Job
    `openbao/bao-tenant-<name>`) the OpenBao namespace. The home `cloud-tenants`
-   reconciler creates the Pocket ID group, the deSEC changes and the repository
-   within five minutes.
+   reconciler creates the Pocket ID group, the deSEC TXT policy and the
+   repository within five minutes.
 3. The owner adds people to `tenant-<name>-admin` in Pocket ID. Members need
    nothing in git: they join the tailnet and use the shared
    `docs/kubeconfig.yaml`.
