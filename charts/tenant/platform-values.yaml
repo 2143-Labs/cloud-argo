@@ -100,6 +100,9 @@ argo:
   # use (the tenants ApplicationSet is project platform).
   namespace: argocd
   project: platform
+# Also in charts/tenant/values.yaml, which wins - edit both
+cnpg:
+  namespace: cnpg-system
 sizes:
   small:
     quota:

@@ -12,7 +12,7 @@ under the others:
 |Kernel|gVisor (`runtimeClassName: gvisor`) on every tenant pod|`platform/policy/tenant-runtimeclass.yaml` sets it; `tenant-runtimeclass-required.yaml` refuses anything else|
 |Namespaces|one Capsule `Tenant` per friend: they create and delete their own `t-<t>-<name>` namespaces, up to `maxNamespaces`|`charts/tenant/templates/tenant.yaml`, `apps/capsule.yaml`|
 |Pod spec|Pod Security Admission `restricted` at `latest` on every tenant namespace as it is created; policies that refuse node access, a `nodeName`, `externalIPs` and non-ClusterIP Services even if a namespace label is lost, pin every pod to the cloud nodes, and freeze the platform labels on the namespace|`charts/tenant/templates/namespace-policy.yaml`, `platform/policy/{tenant-no-host,tenant-cloud-only,tenant-namespace-guard}.yaml`|
-|Network|default-deny in both directions for each tenant namespace; DNS, intra-tenant, internet egress, the API server on 6443 (CloudNativePG needs it) and the platform-reviewed `egress.extra` entries are allowed; tenants have no NetworkPolicy writes|`charts/tenant/templates/baseline.yaml`, `platform/rbac/tenant-workloads.yaml`|
+|Network|default-deny in both directions for each tenant namespace; DNS, intra-tenant, internet egress, the API server on 6443 and the CloudNativePG operator on the instances' status port 8000 (both need it), plus the platform-reviewed `egress.extra` entries; tenants have no NetworkPolicy writes|`charts/tenant/templates/baseline.yaml`, `platform/rbac/tenant-workloads.yaml`|
 |Quota and API|one tenant-wide quota, a LimitRange in each namespace, RBAC by OIDC group through the Capsule Tenant, one Argo CD AppProject per tenant|`charts/tenant/templates/{tenant,baseline,appproject}.yaml`, `platform/rbac/tenant-workloads.yaml`|
 |Bandwidth (optional)|per-pod ingress and egress cap|`platform/policy/tenant-bandwidth.yaml`|
 |Tailnet|only members of a tenant's Pocket ID group may join; every personal device reaches `tag:kube-api` on 6443 and 30901 (capsule-proxy) and nothing else|`platform/headscale/configmap.yaml`|
@@ -133,6 +133,11 @@ t-alice-argo    Argo only  platform-owned; Application root, alice's Application
   stay out of reach. A tenant pod's ServiceAccount is still unprivileged — the CNPG instance role
   the operator creates is scoped to its own `Cluster` and events — so this is reachability, not
   rights.
+- **The operator reaches the instances:** `cnpg-system`'s operator pod may connect to tenant pods on
+  port 8000 only, which is how it reads each instance's status. Without it a `Cluster` reports
+  `Instance Status Extraction Error: HTTP communication issue`, `Ready=False`, and any Application
+  syncing it waits indefinitely. The rule is a namespace plus pod selector on the platform's side,
+  so a tenant cannot impersonate it.
 - **Storage:** `local-path` only, within their quota. A volume lives on one node and is lost with
   it ([cluster.md](cluster.md#storage)).
 
