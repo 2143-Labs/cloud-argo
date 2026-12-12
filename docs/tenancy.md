@@ -561,15 +561,26 @@ namespace, and the tenant's AppProject `<t>` admits only the namespaces in its `
 `tenant-argo-applications` covers `applicationsets` only in that one namespace.
 
 **The GitHub App.** A private repository needs a credential the generator can use without a
-per-repository git secret. The App `2143-cloud-argo` (id 6021526, owned by `2143-Labs`) has
-Contents read and write (write for the
-[image-bumper](#keeping-a-deployed-image-tag-current-the-image-bumper) only; Argo CD uses it for
-metadata), Pull requests read-only and no webhook, and is installable on any account. It
-is installed on `2143-Labs` for the `tenant-*` repositories only (installation 188500127); the
-`chisato-labs` install (`chisato.moe`) is separate. When a tenant repository is created, add it at
+per-repository git secret. The App `2143-cloud-argo` (id 6021526, owned by `2143-Labs`) has no
+webhook and is installable on any account. **What it needs** is Contents: read and write (the write
+half is the [image-bumper](#keeping-a-deployed-image-tag-current-the-image-bumper), which pushes a
+tag; Argo CD reads pull-request metadata only), Pull requests: read, Metadata: read. **What it has**
+as of 2026-12-12 is more: also write on Actions, Attestations, Checks, Deployments, Environments,
+Issues, Merge queues, Pull requests, Statuses and Workflows, and read on Members, Packages and
+organization private registries. None of that is used by anything here, and `Workflows: write` in particular would let a
+leaked key edit CI in every covered repository.
+
+It is installed on `2143-Labs` (installation 188500127), on `chisato-labs` (`chisato.moe`) and on
+`SofiaOliva` (`sendaisan-bot`); the latter two cover one repository each. The `2143-Labs` one covers
+every repository, which is wider than the `tenant-*` set the previews and the bumper actually need.
+When a tenant repository is created it is already covered; if the installation is ever narrowed,
+add the new repository at
 https://github.com/organizations/2143-Labs/settings/installations/188500127, or its preview
-generator cannot read it — the reconciler cannot do that for you, because only the owning App's
-token may change its own installation. Its
+generator cannot read it and the bumper cannot push to it — the reconciler cannot do that for you,
+because only the owning App's token may change its own installation. The same page decides whether
+the App may be listed in a repository's ruleset bypass list: GitHub refuses an `Integration` entry
+for a repository the App has not been granted, which is the error
+`Actor … integration must be part of the ruleset source or owner organization`. Its
 credentials live in the KV entry `platform/argocd/github-app`:
 
 - `appID`;
