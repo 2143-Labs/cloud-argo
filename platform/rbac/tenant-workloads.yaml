@@ -84,7 +84,14 @@ rules:
   # ObjectStores are what a Cluster's pluginConfiguration references, and
   # backups/scheduledbackups are what the tenant schedules.
   - apiGroups: [postgresql.cnpg.io]
-    resources: [clusters, objectstores, scheduledbackups, backups]
+    resources: [clusters, scheduledbackups, backups]
+    verbs: [get, list, watch, create, update, patch, delete, deletecollection]
+  # ObjectStore is the plugin's kind, in the plugin's own group: an entry for
+  # `objectstores` under postgresql.cnpg.io looks right and grants nothing,
+  # which is how a tenant's backup configuration fails with "cannot get resource
+  # objectstores in API group barmancloud.cnpg.io".
+  - apiGroups: [barmancloud.cnpg.io]
+    resources: [objectstores]
     verbs: [get, list, watch, create, update, patch, delete, deletecollection]
   # Scale to zero through the shared KEDA HTTP add-on.
   - apiGroups: [keda.sh]
