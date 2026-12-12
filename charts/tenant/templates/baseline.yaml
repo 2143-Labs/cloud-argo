@@ -152,6 +152,23 @@ spec:
                       matchLabels:
                         app.kubernetes.io/name: http-add-on
                         app.kubernetes.io/component: interceptor
+              # The CloudNativePG operator, on the instances' status port only.
+              # The operator asks each instance how it is doing over HTTP; without
+              # this every tenant Postgres reports "Instance Status Extraction
+              # Error: HTTP communication issue", Ready=False, and an Argo sync
+              # that gates on the Cluster waits forever. Narrow by construction:
+              # one namespace and one pod selector, neither of which a tenant can
+              # create pods in.
+              - from:
+                  - namespaceSelector:
+                      matchLabels:
+                        kubernetes.io/metadata.name: {{ .Values.cnpg.namespace | quote }}
+                    podSelector:
+                      matchLabels:
+                        app.kubernetes.io/name: cloudnative-pg
+                ports:
+                  - port: 8000
+                    protocol: TCP
             egress:
               # Cluster DNS only, by pod selector rather than by ClusterIP: the
               # selector matches the CoreDNS pod IPs that the packet carries

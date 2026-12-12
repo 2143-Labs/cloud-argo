@@ -127,6 +127,13 @@ registry:
   size: 5Gi
   cleanerThreshold: "0.80"
 
+# Namespace the CloudNativePG operator runs in. The tenant baseline policy
+# admits it on the instances' status port (8000) so the operator can read each
+# instance's state; without that a tenant Cluster never becomes Ready. Set in
+# charts/tenant/platform-values.yaml too, which wins.
+cnpg:
+  namespace: cnpg-system
+
 # Extra egress destinations for this tenant's pods, reviewed by the platform:
 # each entry adds one ipBlock plus TCP ports to the tenant-allow NetworkPolicy,
 # on top of the internet rule. It exists for home services behind wg-home,
