@@ -1,5 +1,6 @@
 name: diag-runner
 on:
+  pull_request:
   workflow_dispatch:
 jobs:
   diag:
