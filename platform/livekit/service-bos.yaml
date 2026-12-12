@@ -1,0 +1,23 @@
+# Traefik's backend for bos.livekit.cloud.2143.me. Plain HTTP/1.1 with no
+# appProtocol on purpose: the signalling endpoint is a WebSocket upgrade on
+# /rtc plus Twirp POSTs, and Traefik forwards HTTP/1.1 upgrades of any type
+# (the headscale precedent for that choice).
+#
+# The pod is hostNetwork, so the endpoint is the node's own :7880.
+apiVersion: v1
+kind: Service
+metadata:
+  name: livekit-bos
+  namespace: livekit
+  labels:
+    app.kubernetes.io/name: livekit
+    app.kubernetes.io/instance: livekit-bos
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/instance: livekit-bos
+  ports:
+    - name: http
+      port: 7880
+      targetPort: 7880
+      protocol: TCP

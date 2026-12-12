@@ -17,6 +17,7 @@ CD itself - see [docs/bootstrap.md](docs/bootstrap.md).
 |[tenants/README.md](tenants/README.md)|The tenant file contract|
 |[docs/dns.md](docs/dns.md)|The `cloud.2143.me` nameservers: delegation, zone generation, DNSSEC, ACME, recovery|
 |[docs/openbao.md](docs/openbao.md)|OpenBao: init, seeding, unseal, rotation, restore, tenant namespaces|
+|[docs/voice.md](docs/voice.md)|Fluxer voice: the three LiveKit regions, their secrets, and draining a server before maintenance|
 |[docs/bootstrap.md](docs/bootstrap.md)|Installing Argo CD; recovery|
 |[docs/enable-later.md](docs/enable-later.md)|How each secret-dependent component was enabled, with its checks and rollback|
 |[docs/versions.md](docs/versions.md)|Pinned versions|
