@@ -14,6 +14,9 @@
 #     already seen — the job never fires and nothing reports an error.
 #
 # So verify with `gh run list --event schedule`, never with the workflow state.
+# This file was renamed from `validate-cloud-dns.yml` for exactly that reason:
+# the cron had sat on `main` for hours, active and silent. Keep the name stable
+# from here on, and check the schedule after any change to it.
 name: Validate cloud DNS
 
 on:
@@ -31,7 +34,7 @@ on:
       - apps/cloud-dns.yaml
       - scripts/validate-cloud-dns.sh
       - scripts/cloud-dns-anchor.conf
-      - .github/workflows/validate-cloud-dns.yml
+      - .github/workflows/dns-monitor.yml
 
 permissions:
   contents: read
