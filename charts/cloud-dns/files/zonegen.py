@@ -16,6 +16,7 @@ Stdlib only (the image is python:alpine with no site-packages).
 
 import json
 import os
+import ssl
 import sys
 import time
 import urllib.error
@@ -56,7 +57,10 @@ def _get(path):
         API + path,
         headers={"Authorization": "Bearer " + token, "Accept": "application/json"},
     )
-    with urllib.request.urlopen(req, cafile=ca, timeout=15) as resp:
+    # `cafile=` on urlopen was removed in Python 3.13, and the image is 3.13+, so
+    # the CA has to go through an SSLContext instead.
+    ctx = ssl.create_default_context(cafile=ca)
+    with urllib.request.urlopen(req, context=ctx, timeout=15) as resp:
         return json.load(resp)
 
 
