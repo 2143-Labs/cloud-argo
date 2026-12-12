@@ -5,8 +5,15 @@
 # DaemonSet; after it, it is the thing that notices a broken edge, an expiring
 # signature or a zone generator that stopped.
 #
-# A schedule only fires while the repository is active; GitHub disables it after
-# 60 days without a push, and the A12 follow-up card records that.
+# Two things make a schedule look green while it is deaf, and both leave the
+# workflow `state` reading `active`:
+#
+#   * GitHub disables a schedule after 60 days without a push (the A12 card
+#     records that), and
+#   * it does not re-register a `schedule` trigger added to a workflow it has
+#     already seen — the job never fires and nothing reports an error.
+#
+# So verify with `gh run list --event schedule`, never with the workflow state.
 name: Validate cloud DNS
 
 on:
