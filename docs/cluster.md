@@ -79,19 +79,23 @@ on the home LAN; the headscale ACL then decides which tailnet users reach it.
 
    The gateway-shim creates the Certificate for every listener.
 
-### DNS (deSEC, zone `2143.me`, TTL 900)
+### DNS (`cloud.2143.me` delegated; parent `2143.me` at deSEC, TTL 900)
 
-- `*.cloud.2143.me` has A records for both edges. It answers any name below it that has no records of
-  its own, at any depth.
-- A tenant with `wildcardTLS` also gets its own `*.<tenant>.cloud` A records
-  ([tenancy.md](tenancy.md) explains why).
+- `cloud.2143.me` is delegated to `ns1.2143.me` and `ns2.2143.me` — the two edges — and served
+  there by `charts/cloud-dns` from a zone generated out of the tenants' Gateways. The parent keeps
+  only the NS and the DS. [dns.md](dns.md) is the runbook.
+- Every A answer is a health-checked LUA record, so a dead edge leaves the answer within seconds;
+  the records carry TTL 30.
+- A tenant with `wildcardTLS` gets `*.<tenant>.cloud` and `_acme-challenge.<tenant>.cloud` from that
+  generator ([tenancy.md](tenancy.md) explains why).
 - `kube.cloud.2143.me` has no record of its own, so in public DNS the wildcard answers it with the
   edges; that is what lets capsule-proxy's Let's Encrypt certificate pass HTTP-01. headscale's
   `extra_records` serve it to tailnet clients as `100.64.0.1`. MagicDNS answers only the first record, so it does not fail over by
   itself; `platform/headscale/configmap.yaml` describes the manual failover.
 - The deSEC token that cert-manager uses has a default no-write policy, plus one TXT write policy
-  per `_acme-challenge.<name>.cloud`. Add a policy when a wildcard tenant is added, and remove it
-  when the tenant leaves.
+  per `_acme-challenge.<name>.acme` — the CNAME target, which stays in the parent zone. The
+  `cloud-tenants` reconciler creates them from the tenant files; removing a tenant means removing its
+  policy too.
 
 ## Identity
 

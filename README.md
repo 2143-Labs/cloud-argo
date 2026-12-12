@@ -15,6 +15,7 @@ CD itself - see [docs/bootstrap.md](docs/bootstrap.md).
 |[docs/cluster.md](docs/cluster.md)|Nodes, networks, edge, DNS, identity, storage, backups, capacity, and the rules|
 |[docs/tenancy.md](docs/tenancy.md)|What a tenant slice is; onboarding, changing and offboarding a tenant|
 |[tenants/README.md](tenants/README.md)|The tenant file contract|
+|[docs/dns.md](docs/dns.md)|The `cloud.2143.me` nameservers: delegation, zone generation, DNSSEC, ACME, recovery|
 |[docs/openbao.md](docs/openbao.md)|OpenBao: init, seeding, unseal, rotation, restore, tenant namespaces|
 |[docs/bootstrap.md](docs/bootstrap.md)|Installing Argo CD; recovery|
 |[docs/enable-later.md](docs/enable-later.md)|How each secret-dependent component was enabled, with its checks and rollback|
