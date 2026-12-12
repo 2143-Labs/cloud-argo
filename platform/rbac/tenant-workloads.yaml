@@ -12,7 +12,6 @@
 #   * SecretStore writes and ESO generators: the replicated SecretStore is the
 #     only path to OpenBao;
 #   * DaemonSets and resource.k8s.io (devices): no per-node or device access;
-#   * CNPG: CNPG in tenant namespaces is separate work;
 #   * KEDA scaledjobs, triggerauthentications and the legacy
 #     httpscaledobjects: tenants scale through ScaledObjects and
 #     InterceptorRoutes only, narrowed by platform/policy/tenant-keda-guard.yaml.
@@ -77,6 +76,16 @@ rules:
   - apiGroups: [external-secrets.io]
     resources: [secretstores]
     verbs: [get, list, watch]
+  # Postgres through CloudNativePG. The operator is cluster-wide but every
+  # Cluster, ObjectStore and backup it manages is namespaced, so the tenant
+  # reaches only its own databases; the operator does the pod and PVC work
+  # under its own ServiceAccount, and the pods it creates land in the tenant
+  # namespace (gVisor and the baseline policies apply as for any other pod).
+  # ObjectStores are what a Cluster's pluginConfiguration references, and
+  # backups/scheduledbackups are what the tenant schedules.
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [clusters, objectstores, scheduledbackups, backups]
+    verbs: [get, list, watch, create, update, patch, delete, deletecollection]
   # Scale to zero through the shared KEDA HTTP add-on.
   - apiGroups: [keda.sh]
     resources: [scaledobjects]

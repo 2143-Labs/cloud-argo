@@ -64,6 +64,19 @@ true, so refuse it rather than silently ignoring it.
 {{- if and .Values.scaleToZero.hostnames (not (and .Values.scaleToZero.enabled .Values.wildcardTLS)) -}}
 {{- fail "tenant: scaleToZero.hostnames needs scaleToZero.enabled and wildcardTLS" -}}
 {{- end -}}
+{{- range .Values.egress.extra -}}
+{{- if not (and .cidr (regexMatch "^([0-9]{1,3}[.]){3}[0-9]{1,3}/[0-9]{1,2}$" (toString .cidr))) -}}
+{{- fail (printf "tenant: egress.extra needs an IPv4 cidr and at least one port (got cidr %v)" .cidr) -}}
+{{- end -}}
+{{- if not (and .ports (gt (len .ports) 0)) -}}
+{{- fail (printf "tenant: egress.extra needs an IPv4 cidr and at least one port (got ports %v for %s)" .ports .cidr) -}}
+{{- end -}}
+{{- range .ports -}}
+{{- if not (and (kindIs "float64" .) (eq (float64 (int .)) .) (ge (int .) 1) (le (int .) 65535)) -}}
+{{- fail (printf "tenant: egress.extra port %v for %s must be an integer from 1 to 65535" . $.Values.tenant) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- range .Values.scaleToZero.hostnames -}}
 {{- if not (has . $.Values.hostnames) -}}
 {{- fail (printf "tenant: scaleToZero.hostnames entry %q must also be in hostnames" .) -}}
