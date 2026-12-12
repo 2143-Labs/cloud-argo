@@ -636,9 +636,10 @@ manifest: the platform writes the bump, with the App key it already holds.
           image: registry.hamfie.cloud.2143.me/foo:1a2b3c4 # image tag
 ```
 
-A file carrying the `# image tag` marker is managed; a file without it is never touched. A marker
-without an `# image repo:` line is an error the job reports, not a silent skip. One governed image
-per file, because the first matching `image:` line is the one rewritten.
+Both lines are required. `# image tag` is also how a tenant's own workflow finds the line it
+rewrites (`tenant-ewan/deploy/demo.yaml` and `tenant-hamfie/deploy/chisato.yaml` already carry it),
+so a file with the marker but no `# image repo:` belongs to somebody else and the job logs that and
+leaves it alone. One governed image per file, because the first matching `image:` line is rewritten.
 
 **What counts as "newest built".** The tag is the first seven characters of the image repository's
 `main` commit — what the tenant's workflow tags its image with — and it is deployed only once that

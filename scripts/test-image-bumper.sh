@@ -97,6 +97,21 @@ api() {
     esac
 }
 
+# --- 0. the JSON helpers take the first match, not the last ------------------
+# /commits/main carries the commit, its tree and its parents; sed's greedy `.*`
+# returned the last of them, which made the bumper compare the wrong sha.
+sha=1111111111111111111111111111111111111111
+tree=2222222222222222222222222222222222222222
+parent=3333333333333333333333333333333333333333
+compact="{\"sha\":\"$sha\",\"node_id\":\"x\",\"commit\":{\"tree\":{\"sha\":\"$tree\"},\"parents\":[{\"sha\":\"$parent\"}]}}"
+pretty=$(printf '{\n  "sha": "%s",\n  "commit": {\n    "tree": {"sha": "%s"},\n    "parents": [{"sha": "%s"}]\n  }\n}\n' "$sha" "$tree" "$parent")
+got=$(printf '%s' "$compact" | json_str sha)
+[ "$got" = "$sha" ] && t_pass "json_str sha reads the commit sha from a compact payload" || t_fail "compact json_str sha = $got"
+got=$(printf '%s' "$pretty" | json_str sha)
+[ "$got" = "$sha" ] && t_pass "json_str sha reads the commit sha from a pretty payload" || t_fail "pretty json_str sha = $got"
+got=$(printf '%s' '{"repositories":[{"full_name":"a/one"},{"full_name":"a/two"}]}' | json_all full_name | tr '\n' ' ')
+[ "$got" = "a/one a/two " ] && t_pass "json_all lists every value, in order" || t_fail "json_all = '$got'"
+
 # --- 1. build tag missing: a push that failed to build must not be deployed ---
 before=$(tenant_head)
 if ( main ) >"$TMP/out1" 2>&1; then
@@ -137,7 +152,7 @@ fi
 grep -q "already at $BOT_SHA7" "$TMP/out3" && t_pass "run 3 reports 'already at'" || t_fail "run 3 output: $(cat "$TMP/out3")"
 [ "$(tenant_head)" = "$before" ] && t_pass "run 3 wrote no commit" || t_fail "run 3 moved the tenant head"
 
-# --- 4. a marker without '# image repo:' is an error, not a silent skip ------
+# --- 4. a marker without '# image repo:' belongs to someone else ------------
 git -C "$TMP/seed/tenant" fetch -q origin
 git -C "$TMP/seed/tenant" reset -q --hard origin/main
 cat >"$TMP/seed/tenant/deploy/sendaisan-bot/broken.yaml" <<'YAML'
@@ -154,14 +169,16 @@ YAML
 git -C "$TMP/seed/tenant" add -A
 git -C "$TMP/seed/tenant" -c user.name=t -c user.email=t@t commit -q -m "broken manifest"
 git -C "$TMP/seed/tenant" push -q origin main || t_fail "harness could not push the broken manifest"
+before=$(tenant_head)
 if ( main ) >"$TMP/out4" 2>&1; then
-    t_fail "run 4 should exit nonzero: $(cat "$TMP/out4")"
+    t_pass "run 4 exits 0"
 else
-    t_pass "run 4 exits nonzero"
+    t_fail "run 4 should exit 0: $(cat "$TMP/out4")"
 fi
-grep -q "image repo: <owner>/<name>' is missing" "$TMP/out4" \
-    && t_pass "run 4 names the missing contract" \
+grep -q "broken.yaml: no '# image repo:', not managed here" "$TMP/out4" \
+    && t_pass "run 4 leaves the unmanaged marker alone" \
     || t_fail "run 4 output: $(cat "$TMP/out4")"
+[ "$(tenant_head)" = "$before" ] && t_pass "run 4 wrote no commit" || t_fail "run 4 moved the tenant head"
 
 # --- 5. dry run changes nothing ---------------------------------------------
 before=$(tenant_head)

@@ -9,6 +9,11 @@
 #     # image repo: <owner>/<name>          <- header comment, once per file
 #     image: registry.../foo:1a2b3c4 # image tag
 #
+# Both lines are required: `# image tag` is also used by tenants' own CI to find
+# the line it rewrites (tenant-ewan/deploy/demo.yaml, tenant-hamfie/deploy/chisato.yaml
+# already carry it), so a file with the marker but no `# image repo:` belongs to
+# somebody else and is left alone.
+#
 # One governed image per file: the first `image: ... # image tag` line is the
 # one rewritten, so multi-document manifests must keep each image in its own
 # file.
@@ -94,7 +99,12 @@ api() {
 # Every value of a "key": "value" pair, one per line. The second sed reads to
 # the end on purpose: `head -1` closes the pipe and, under pipefail, turns a
 # perfectly good match into a failed pipeline.
-json_all() { sed -n "s/.*\"$1\": *\"\([^\"]*\)\".*/\1/p"; }
+# Every value of a "key": "value" pair, in the order they appear. `grep -o`
+# rather than a sed `s///`: sed's `.*` is greedy, so on a compact payload it
+# captures the LAST match on the line, and /commits/main carries several shas
+# (the commit, its tree, its parents). `head -1` is avoided on purpose: it closes
+# the pipe and, under pipefail, turns a good match into a failed pipeline.
+json_all() { grep -o "\"$1\": *\"[^\"]*\"" | sed -n 's/.*: *"\([^"]*\)"$/\1/p'; }
 json_str() { json_all "$1" | sed -n 1p; }
 
 # GIT_URL_TEMPLATE exists for scripts/test-image-bumper.sh, which points it at
@@ -177,9 +187,11 @@ bump_tenant() {
     local found=0
     while IFS= read -r manifest; do
         found=1
-        image_repo=$(sed -n 's/^# image repo: *\([^ ]*\) *$/\1/p' "$manifest" | head -1)
+        image_repo=$(sed -n 's/^# image repo: *\([^ ]*\) *$/\1/p' "$manifest" | sed -n 1p)
         if [ -z "$image_repo" ]; then
-            fail "$repo:${manifest#"$dir"/}: '# image repo: <owner>/<name>' is missing"
+            # Not ours: a tenant may use `# image tag` as the anchor for its own
+            # workflow. Only the pair is an opt-in.
+            log "  ${manifest#"$dir"/}: no '# image repo:', not managed here"
             continue
         fi
         owner=${image_repo%%/*}
