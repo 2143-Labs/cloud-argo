@@ -18,8 +18,14 @@ no NetworkPolicy or SecretStore writes in the first place.
         pod chains in the node's filter table, evaluates egress AFTER
         kube-proxy DNAT, and adds its own accept for traffic from the pod's own
         node - so kubelet probes and same-node pods keep working without a rule.
-      - A tenant pod therefore cannot reach the API server (10.43.0.1:443), the
-        OpenBao pods, a node address or another tenant's pods.
+      - A tenant pod still cannot reach the OpenBao pods, an arbitrary node
+        address or another tenant's pods. It CAN reach the Kubernetes API, on
+        the API's own port only: CloudNativePG's instance manager reads its
+        `Cluster` object through the API, so a tenant Postgres cannot exist
+        without it (see the `kubernetes` rule below, and the note in
+        docs/tenancy.md). The rule names the API's endpoints, not the node
+        mesh: post-DNAT the packet carries the apiserver address, never
+        10.43.0.1.
       - Egress to the internet is written as 0.0.0.0/0 with `except`, not as a
         list of public ranges. kube-router expands a /0 cidr to two /1 entries
         and adds each `except` as an ipset nomatch entry, so every except must
@@ -216,6 +222,22 @@ spec:
                   - port: 80
                     protocol: TCP
                   - port: 443
+                    protocol: TCP
+              # The Kubernetes API. CloudNativePG's instance manager (and its
+              # initdb/bootstrap Jobs) read their `Cluster` object through the
+              # API, so a tenant-owned Postgres cannot run without this: without
+              # it the instance logs "connection refused" for
+              # 10.43.0.1:443 and the cluster never leaves "Setting up primary".
+              # The destination is the DNATed form — policy is evaluated after
+              # kube-proxy rewrites the Service address, so the packet carries
+              # the apiserver endpoint (a node mesh address) on 6443, not
+              # 10.43.0.1:443. Port 6443 only: kubelet (10250), etcd (2379) and
+              # every other node service stay out of reach.
+              - to:
+                  - ipBlock:
+                      cidr: 10.98.1.0/24
+                ports:
+                  - port: 6443
                     protocol: TCP
               # Reviewed extra destinations (values.yaml egress.extra). The
               # platform adds these after reading the tenant's values file;
