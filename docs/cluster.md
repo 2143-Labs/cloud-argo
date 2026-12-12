@@ -79,6 +79,18 @@ on the home LAN; the headscale ACL then decides which tailnet users reach it.
    - `letsencrypt-dns01` (deSEC webhook) for wildcards.
 
    The gateway-shim creates the Certificate for every listener.
+5. Those platform hostnames get one HTTPS listener each on the `platform` Gateway: `whoami`
+   (the edge smoke test) and `cloud.2143.me` (a static page), each admitting only its own
+   namespace. `cloud.2143.me` is the only gated route: its HTTPRoute carries an `ExtensionRef` to
+   the `crowdsec-bouncer` Middleware in its namespace, which Traefik can resolve because that
+   namespace is listed in `providers.kubernetesCRD.namespaces`. CrowdSec itself is
+   `platform/crowdsec`, the plugin tarball and ban page are `platform/traefik-plugin`, and the page
+   is `platform/landing`.
+
+   That page is served from a ConfigMap mount, which is a symlink farm, so it needs
+   `SERVER_DISABLE_SYMLINKS=false`: static-web-server refuses any path containing a symlink and
+   answers 403 for every request, while the pods stay Ready and the access log shows
+   `OriginStatus 403` (#121).
 
 ### DNS (`cloud.2143.me` delegated; parent `2143.me` at deSEC, TTL 900)
 
