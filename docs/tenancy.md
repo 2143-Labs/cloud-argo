@@ -205,10 +205,12 @@ Then everything converges without anyone typing more:
   is applied, and the ApplicationSet retries it with backoff. It runs first, not after a healthy
   sync, because it also creates the registry credentials that a new registry needs to become
   healthy; so it no longer waits for a wildcard tenant's certificate either.
-- **Home cluster (`cloud-tenants` reconciler in `2143-Labs/argo`, every five minutes):** the
+- **Home cluster (`cloud-tenants` reconciler in `2143-Labs/argo`, every five minutes; it only
+  calls deSEC inside a 15-minute window):** the
   Pocket ID group `tenant-<t>-admin` (a "ready for members" ntfy follows), the shared group
-  `tenant-members`, the two deSEC changes for `*.<t>.cloud.2143.me` (the wildcard A record and a
-  TXT policy for `_acme-challenge.<t>.cloud` on every `cloud-cert-manager` token), and the public
+  `tenant-members`, the deSEC TXT write policy for `_acme-challenge.<t>.acme` on every
+  `cloud-cert-manager` token — the CNAME target of `_acme-challenge.<t>.cloud`, which the delegated
+  zone serves ([dns.md](dns.md)); it writes no A records — and the public
   repository `2143-Labs/tenant-<t>` from `2143-Labs/tenant-template` with its README filled in and
   the `--github` user invited with push. It never deletes anything.
 
