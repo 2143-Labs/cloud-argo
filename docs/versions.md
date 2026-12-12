@@ -8,6 +8,7 @@ same Applications that serve traffic.
 | Component | Chart / app version | Source |
 |---|---|---|
 | Argo CD | app v3.5.2 (vendored `install.yaml`) | https://github.com/argoproj/argo-cd/releases/tag/v3.5.2 |
+| image-bumper (`platform/image-bumper`, CronJob in `argocd`) | reuses the Argo CD image, `quay.io/argoproj/argocd:v3.5.2` — no image of its own | https://github.com/argoproj/argo-cd/releases/tag/v3.5.2; bump it with the row above |
 | Gateway API CRDs | v1.7.0, standard channel | https://github.com/kubernetes-sigs/gateway-api/tree/v1.7.0/config/crd/standard |
 | cert-manager | chart v1.21.3 / app v1.21.3 | https://charts.jetstack.io |
 | Traefik | chart 43.0.0 / app v3.8.0 | https://traefik.github.io/charts |
