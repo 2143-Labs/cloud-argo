@@ -50,6 +50,7 @@ of 25 s, and the cloud nodes learn its endpoint from that.
 |UDP 51820|`plat-bos`, `plat-nyc`|`wg-plat`; WireGuard ignores anyone it has no key for|
 |UDP 51821|`plat-bos`, `plat-nyc`|`wg-home`; pite dials them, and WireGuard ignores anyone it has no key for|
 |UDP 41641|`plat-bos`, `plat-nyc`|tailscale direct paths|
+|TCP 7881, UDP 7882|all|LiveKit WebRTC media for Fluxer voice ([voice.md](voice.md)); `plat-home`'s pair is dst-nat'ed by the MikroTik|
 
 The API (6443) answers only on `wg-plat`, on `tailscale0`, and on `plat-home`'s LAN address
 for the owner's kubeconfig. The provider panel firewalls are not configured yet; their rules
@@ -141,6 +142,7 @@ Argo CD syncs `apps/` from the `root` Application. Waves run in order:
 |3|`alloy`|
 |4|`mongo` (needs the PSMDB operator from wave -2)|
 |5|`whoami`, `tenants` (ApplicationSet: one `tenant-<name>` per `tenants/*.yaml`)|
+|6|`livekit` (Fluxer voice; [voice.md](voice.md))|
 
 Capsule and capsule-proxy run on the cloud nodes. Capsule owns tenant namespaces: a tenant creates
 `t-<tenant>-<name>` itself, Capsule refuses more than `maxNamespaces` and enforces one quota across
@@ -264,8 +266,12 @@ These are invariants. Breaking one needs a written reason in the change that doe
    - `tenant-cloud-only` also pins every tenant pod to the cloud nodes, and `tenant-no-host`
      refuses `spec.nodeName`.
    - A tenant file with `homeAllowed: true` fails to render.
-3. **`plat-home` never joins the tailnet**, and its WAN address is never published. Tailnet peers
-   exchange endpoints, so a friend's client would learn the home address.
+3. **`plat-home` never joins the tailnet**, and its WAN address is never published, except as the
+   `dc` voice server's WebRTC media address ([voice.md](voice.md)). Tailnet peers exchange
+   endpoints, so a friend's client would learn the home address. The voice exception is
+   deliberate: call participants on `dc` learn the home WAN address, which is already public
+   through `au.2143.me` and `john2143.com`; the owner chose a home voice region for its 300 Mbps
+   uplink.
 4. **Every tenant pod runs under gVisor and PSA `restricted`.** Tenants get no cluster-scoped
    rights beyond creating and deleting their own namespaces (through Capsule), cannot change their own quota or LimitRange, and cannot change the platform labels on
    their namespaces (`tenant-namespace-guard`).

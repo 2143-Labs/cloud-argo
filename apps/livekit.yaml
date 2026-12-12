@@ -1,0 +1,65 @@
+# The three LiveKit servers that carry Fluxer voice (tenant john), one per
+# platform node: livekit-bos on plat-bos, livekit-nyc on plat-nyc and
+# livekit-dc on plat-home.
+#
+# They run with hostNetwork because WebRTC media binds the node's own public
+# ports (7881/tcp, 7882/udp) and STUN has to see the real source address; a pod
+# network would put a NAT in front of the media. Signalling (7880) is plain
+# HTTP on the node, reached only over wg-plat by the Traefik on either edge, and
+# published as <region>.livekit.cloud.2143.me through the Gateway below.
+#
+# Consequence: the namespace enforces PSA `privileged` (host networking is a
+# baseline violation), and it carries 2143.me/home-allowed=true because
+# livekit-dc tolerates the home taint.
+#
+# Wave 6: after the Gateway (-7), the issuer (-5) and External Secrets (-3),
+# and after whoami (5) has proven the edge for the same Traefik instances.
+#
+# Rotation (drain a server before any reboot or upgrade) and the secrets:
+# docs/voice.md.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: livekit
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "6"
+spec:
+  project: platform
+  source:
+    repoURL: https://github.com/2143-Labs/cloud-argo.git
+    targetRevision: main
+    # Plain manifests, not Helm: the ExternalSecret templates carry ESO's
+    # {{ }} expressions and must reach the API server verbatim.
+    path: platform/livekit
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: livekit
+  # Gateway API defaulting: parentRefs gain group/kind and backendRefs gain
+  # weight, none of which the manifests declare.
+  ignoreDifferences:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      jqPathExpressions:
+        - .spec.parentRefs[].group
+        - .spec.parentRefs[].kind
+        - .spec.rules[].backendRefs[].weight
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+
+    # PSA for this namespace, owned by exactly one Application. `privileged`
+    # because the pods use host networking (7881/tcp and 7882/udp are the node's
+    # own public ports). home-allowed is what the home-opt-in policy
+    # requires before a pod may tolerate 2143.me/home.
+    managedNamespaceMetadata:
+      labels:
+        pod-security.kubernetes.io/enforce: privileged
+        pod-security.kubernetes.io/enforce-version: latest
+        2143.me/home-allowed: "true"

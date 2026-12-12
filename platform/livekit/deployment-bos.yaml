@@ -1,0 +1,67 @@
+# One LiveKit server for Fluxer voice, pinned to plat-bos. hostNetwork because the
+# media ports are the node's own (docs/voice.md): 7881/tcp and 7882/udp are
+# published by the node firewall, and 7880 is plain HTTP that Traefik reaches
+# over wg-plat.
+#
+# Recreate, never RollingUpdate: two pods on the node would fight over 7880,
+# 7881 and 7882, and LiveKit keeps serving the rooms it has until SIGTERM+
+# grace, so a stop is a hand-off (drain first: docs/voice.md).
+#
+# The config comes from Secret livekit-bos (ExternalSecret, same name) so a
+# rotated api_secret is one `delete pod` away.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: livekit-bos
+  namespace: livekit
+  labels:
+    app.kubernetes.io/name: livekit
+    app.kubernetes.io/instance: livekit-bos
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: livekit-bos
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: livekit
+        app.kubernetes.io/instance: livekit-bos
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      # LiveKit stops accepting rooms on SIGTERM and waits for participants;
+      # the ceiling is Fluxer's, not ours (its clients reconnect elsewhere once
+      # the server is gone). Long enough for a drained server to finish a call.
+      terminationGracePeriodSeconds: 60
+      nodeSelector:
+        kubernetes.io/hostname: plat-bos
+      containers:
+        - name: livekit
+          image: livekit/livekit-server:v1.14.0@sha256:b0d5e14b41154c43a4b0128f58f82be2aa2ed1eaddbc4bb9aec2913b4fc23df2
+          args: ["--config", "/etc/livekit/livekit.yaml"]
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 7880
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              memory: 1Gi
+          volumeMounts:
+            - name: config
+              mountPath: /etc/livekit
+              readOnly: true
+      volumes:
+        - name: config
+          secret:
+            secretName: livekit-bos
+            items:
+              - key: livekit.yaml
+                path: livekit.yaml
