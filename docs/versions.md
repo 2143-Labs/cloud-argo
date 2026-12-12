@@ -11,7 +11,7 @@ same Applications that serve traffic.
 | image-bumper (`platform/image-bumper`, CronJob in `argocd`) | reuses the Argo CD image, `quay.io/argoproj/argocd:v3.5.2` — no image of its own | https://github.com/argoproj/argo-cd/releases/tag/v3.5.2; bump it with the row above |
 | Gateway API CRDs | v1.7.0, standard channel | https://github.com/kubernetes-sigs/gateway-api/tree/v1.7.0/config/crd/standard |
 | cert-manager | chart v1.21.3 / app v1.21.3 | https://charts.jetstack.io |
-| Traefik | chart 43.0.0 / app v3.8.0 | https://traefik.github.io/charts |
+| Traefik | chart 43.2.0 / app v3.8.2 (`image.tag` override; chart default v3.8.1) | https://traefik.github.io/charts |
 | whoami | v1.12.0 | https://github.com/traefik/whoami/releases/tag/v1.12.0 |
 | `charts/tenant` (local Helm chart) | chart 0.1.0, `kubeVersion >=1.31.0-0` | this repository, `charts/tenant/Chart.yaml` |
 | Admission policy API (`ValidatingAdmissionPolicy`, `MutatingAdmissionPolicy` `v1`), `RuntimeClass` `node.k8s.io/v1` | k3s v1.36.6+k3s1 (server) | https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/ |
@@ -33,4 +33,5 @@ same Applications that serve traffic.
 | kube-state-metrics | chart 9.1.1 / app 2.20.0 | https://prometheus-community.github.io/helm-charts |
 | Alloy | chart 1.16.0 / app v1.22.0 | https://grafana.github.io/helm-charts |
 | CrowdSec (LAPI, AppSec, agent) | chart 0.24.3 / image `crowdsecurity/crowdsec:v1.8.3` (`image.tag` override; chart appVersion v1.8.2) | https://github.com/crowdsecurity/crowdsec/releases/tag/v1.8.3 |
+| busybox (Traefik `plugin-copy` init container) | 1.38.0 | https://hub.docker.com/_/busybox |
 | CrowdSec Traefik bouncer plugin (`platform/traefik-plugin`) | v1.8.4 = `260caf88f0a70d74b3503678560c77f60f8c3b82`, tarball sha256 `de89108838a79be3fc58ee9827ad04c4cf244a70454e6f5c96946faa0fab23fc` (46 entries; rebuild: extract the commit's archive, then `tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=u+rwX,go+rX,go-w --exclude=./examples --exclude=./tests --exclude=./.github --exclude='*_test.go' -C <src> -cf - . \| gzip -n -9`) | https://github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/releases/tag/v1.8.4 |
