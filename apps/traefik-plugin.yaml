@@ -1,0 +1,36 @@
+# The CrowdSec bouncer plugin tarball and ban page, as ConfigMaps in traefik.
+# Traefik consumes them through platform/traefik/values.yaml: a busybox init
+# container extracts the tarball into an emptyDir and Yaegi loads the plugin
+# from there, so no node carries a plugin file and a Traefik restart needs no
+# network.
+#
+# Wave -6 so that on a fresh bootstrap the traefik namespace already exists
+# (the traefik Application, wave -7, creates it and owns its PSA labels; this
+# app must not touch either).
+#
+# Server-side apply keeps the binary ConfigMap out of the 256 KiB
+# last-applied-configuration annotation a client-side apply would write.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: traefik-plugin
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "-6"
+spec:
+  project: platform
+  source:
+    repoURL: https://github.com/2143-Labs/cloud-argo.git
+    targetRevision: main
+    path: platform/traefik-plugin
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: traefik
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - ServerSideApply=true

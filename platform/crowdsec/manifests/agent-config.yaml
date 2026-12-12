@@ -1,0 +1,41 @@
+# What the agent tails, and what it must ignore.
+#
+# The cloud cluster has one containerd log layout on every node (k3s), so the
+# agent reads the symlink farm directly instead of asking the API for pods.
+# The glob matches only the `traefik` container of the traefik DaemonSet: the
+# plugin-copy init container is not matched, and an init container's log is not
+# needed anyway.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: acquis-configmap
+  namespace: crowdsec
+data:
+  acquis.yaml: |
+    ---
+    filenames:
+      - /var/log/containers/traefik-*_traefik_traefik-*.log
+    poll_without_inotify: true
+    force_inotify: false
+    labels:
+      type: containerd
+      program: traefik
+---
+# The household WAN address is never a threat: requests from home reach the
+# edge through the same public path as anyone else, so without this the owner's
+# own traffic would be scored. Keep in sync with clientTrustedIps in every
+# crowdsec-bouncer Middleware, and with nixos/platform/wg-home-peers.nix
+# routerPeer.endpoint in dotfiles.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: crowdsec-agent-whitelists
+  namespace: crowdsec
+data:
+  home-wan-whitelist.yaml: |
+    name: john2143/home-wan-whitelist
+    description: "Discard events from the household WAN address"
+    whitelist:
+      reason: "household WAN IP"
+      ip:
+        - "108.56.153.222"

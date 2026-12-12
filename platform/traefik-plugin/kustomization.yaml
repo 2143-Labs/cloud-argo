@@ -1,0 +1,19 @@
+# The CrowdSec bouncer plugin source and its ban page, consumed by the Traefik
+# DaemonSet (platform/traefik/values.yaml): an init container extracts the
+# tarball into an emptyDir, so a Traefik start needs no network and no node file.
+# plugin.tar.gz: maxlerebourg/crowdsec-bouncer-traefik-plugin v1.8.4
+# (260caf88), vendored upstream, examples/tests excluded, sha256
+# de89108838a79be3fc58ee9827ad04c4cf244a70454e6f5c96946faa0fab23fc.
+# Rebuild recipe: docs/versions.md. ban.html is 2143-Labs/argo's.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: traefik
+generatorOptions:
+  disableNameSuffixHash: true
+configMapGenerator:
+  - name: crowdsec-bouncer-plugin-src
+    files:
+      - plugin.tar.gz
+  - name: traefik-ban-page
+    files:
+      - ban.html

@@ -10,6 +10,7 @@
 # trailing newline; nothing reaches argv, history or the screen. Re-running
 # overwrites. To (re)seed only some entries, name them:
 #   sh /tmp/bao-seed-platform.sh desec argocd headscale openbao-b2 cnpg-b2 livekit
+#   sh /tmp/bao-seed-platform.sh crowdsec
 #
 # Exception: platform/cloud-dns/dnssec (property `private`, the cloud.2143.me
 # DNSSEC CSK) is NOT seeded here. The key is generated on workstation tmpfs by
@@ -42,6 +43,10 @@ store() {
   echo "  platform/$2 $3: stored"
 }
 
+# 96 hex chars from the kernel RNG: longer than the chart's minimums
+# (csLapiSecret > 64, registrationToken > 48). Never printed.
+gen() { head -c 48 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
+
 seed() {
   case "$1" in
     desec) store put cert-manager/desec token "deSEC token (cloud-cert-manager)" ;;
@@ -62,11 +67,28 @@ seed() {
       store put livekit/voice-rotate adminApiKey "Fluxer Admin API key voice-rotate"
       store patch livekit/voice-rotate botToken "Fluxer bot token of voice-rotate"
       ;;
-    *) echo "error: unknown entry '$1' (desec argocd headscale openbao-b2 cnpg-b2 livekit)" >&2; exit 1 ;;
+    crowdsec)
+      # Generated, not pasted. Never overwritten: LAPI registers the bouncer
+      # key only once (BOUNCER_KEY_traefik), so a silent re-key would lock the
+      # Traefik plugin out. Rotate by deleting platform/crowdsec/lapi and
+      # platform/traefik/crowdsec-bouncer, re-running this entry, and running
+      # `cscli bouncers delete traefik` in the LAPI pod before restarting it.
+      if bao kv get platform/crowdsec/lapi >/dev/null 2>&1; then
+        echo "  platform/crowdsec/lapi exists: not overwritten"; return 0
+      fi
+      gen | bao kv put platform/crowdsec/lapi csLapiSecret=- >/dev/null
+      gen | bao kv patch platform/crowdsec/lapi registrationToken=- >/dev/null
+      k=$(gen)
+      printf '%s' "$k" | bao kv patch platform/crowdsec/lapi bouncerKey=- >/dev/null
+      printf '%s' "$k" | bao kv put platform/traefik/crowdsec-bouncer key=- >/dev/null
+      k=""
+      echo "  platform/crowdsec/lapi, platform/traefik/crowdsec-bouncer: generated"
+      ;;
+    *) echo "error: unknown entry '$1' (desec argocd headscale openbao-b2 cnpg-b2 livekit crowdsec)" >&2; exit 1 ;;
   esac
 }
 
-if [ "$#" -eq 0 ]; then set -- desec argocd headscale openbao-b2 cnpg-b2 livekit; fi
+if [ "$#" -eq 0 ]; then set -- desec argocd headscale openbao-b2 cnpg-b2 livekit crowdsec; fi
 for e in "$@"; do seed "$e"; done
 
 # Presence check: prints key names and value lengths, never values.
@@ -76,7 +98,9 @@ for pk in cert-manager/desec:token argocd/oidc:clientSecret headscale/oidc:clien
   openbao/b2-snapshots:AWS_ACCESS_KEY_ID openbao/b2-snapshots:AWS_SECRET_ACCESS_KEY \
   cnpg-system/b2:AWS_ACCESS_KEY_ID cnpg-system/b2:AWS_SECRET_ACCESS_KEY \
   livekit/bos-1:apiSecret livekit/nyc-1:apiSecret livekit/dc-1:apiSecret \
-  livekit/voice-rotate:adminApiKey livekit/voice-rotate:botToken; do
+  livekit/voice-rotate:adminApiKey livekit/voice-rotate:botToken \
+  crowdsec/lapi:csLapiSecret crowdsec/lapi:registrationToken crowdsec/lapi:bouncerKey \
+  traefik/crowdsec-bouncer:key; do
   n=$(bao kv get -field="${pk#*:}" "platform/${pk%%:*}" 2>/dev/null | wc -c) || n=0
   printf '  platform/%s %s: %s\n' "${pk%%:*}" "${pk#*:}" "$( [ "$n" -gt 0 ] && echo "$n chars" || echo MISSING )"
 done

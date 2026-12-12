@@ -131,13 +131,13 @@ Argo CD syncs `apps/` from the `root` Application. Waves run in order:
 |-10, -9|`gateway-api-crds`, `traefik-crds`|
 |-8|`cert-manager`|
 |-7|`traefik`, `platform-gateway`|
-|-6|`policy`, `platform-rbac`|
+|-6|`policy`, `platform-rbac`, `traefik-plugin` (CrowdSec bouncer tarball + ban page)|
 |-5|`capsule`, `cluster-issuers` (selfsigned, HTTP-01)|
 |-4|`openbao`|
 |-3|`external-secrets`|
 |-2, -1|`cnpg`, `cnpg-barman-plugin`, `psmdb-operator`|
 |0|`argocd-sso`, `openbao-route`|
-|1|`desec-webhook`, `headscale`, `openbao-snapshots`, `observability`|
+|1|`desec-webhook`, `headscale`, `openbao-snapshots`, `observability`, `crowdsec` (LAPI, AppSec, agent)|
 |2|`cluster-issuers-dns01`, `kube-state-metrics`|
 |3|`alloy`|
 |4|`mongo` (needs the PSMDB operator from wave -2)|

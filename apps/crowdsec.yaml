@@ -1,0 +1,61 @@
+# CrowdSec: the edge's detection side. LAPI plus an in-band AppSec listener,
+# from the upstream chart, with the agent as a separate DaemonSet
+# (platform/crowdsec/manifests/agent-daemonset.yaml) because one pod per edge
+# node has to read that node's /var/log/containers.
+#
+# This Application owns the traefik-namespace External Secrets Objects for the
+# bouncer key as well: one owner for the key, which is rendered twice (LAPI env
+# and the file the plugin reads). The plugin itself belongs to
+# apps/traefik-plugin.yaml.
+#
+# Nothing here is on a request path yet: the bouncer gates only routes whose
+# namespace carries a crowdsec-bouncer Middleware, and none does until the
+# landing page ships.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: crowdsec
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  project: platform
+  sources:
+    - repoURL: https://crowdsecurity.github.io/helm-charts
+      chart: crowdsec
+      targetRevision: 0.24.3
+      helm:
+        releaseName: crowdsec
+        # The chart's tests are Python-less curl pods on the untagged
+        # `curlimages/curl`; skip them like apps/openbao.yaml does.
+        skipTests: true
+        valueFiles:
+          - $values/platform/crowdsec/values.yaml
+    - repoURL: https://github.com/2143-Labs/cloud-argo.git
+      targetRevision: main
+      ref: values
+    - repoURL: https://github.com/2143-Labs/cloud-argo.git
+      targetRevision: main
+      path: platform/crowdsec/manifests
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: crowdsec
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+
+    # PSA privileged is required, not chosen: the agent mounts the node's
+    # /var/log read-only, which baseline forbids. Everything else in the chart
+    # is rootless. Copied from apps/traefik.yaml, which has the same need.
+    managedNamespaceMetadata:
+      labels:
+        pod-security.kubernetes.io/enforce: privileged
+        pod-security.kubernetes.io/enforce-version: latest
+        pod-security.kubernetes.io/warn: baseline
+        pod-security.kubernetes.io/warn-version: latest
