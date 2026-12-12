@@ -127,6 +127,16 @@ registry:
   size: 5Gi
   cleanerThreshold: "0.80"
 
+# Extra egress destinations for this tenant's pods, reviewed by the platform:
+# each entry adds one ipBlock plus TCP ports to the tenant-allow NetworkPolicy,
+# on top of the internet rule. It exists for home services behind wg-home,
+# whose /32s are inside the 192.168.0.0/16 that the internet rule excludes
+# (tenants/README.md, docs/tenancy.md). TCP only, one cidr per entry, and the
+# render fails on anything else.
+egress:
+  extra: []
+  # - {cidr: "192.168.6.31/32", ports: [8333]}
+
 # Argo CD Application `root` in t-<tenant>-argo that deploys `path` of the
 # tenant's first repository (directory, recursive), and lets that sync create
 # the tenant's namespaces. See docs/tenancy.md and templates/gitdeploy.yaml.
