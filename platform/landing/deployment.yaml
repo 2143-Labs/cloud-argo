@@ -44,6 +44,14 @@ spec:
               value: /public
             - name: SERVER_HEALTH
               value: "true"
+            # A ConfigMap volume is a symlink farm (index.html -> ..data/...),
+            # and static-web-server refuses any path with a symlink component by
+            # default (SERVER_DISABLE_SYMLINKS=true), answering 403 for every
+            # request. Following symlinks is safe here: the root is a read-only
+            # ConfigMap owned by this repo, and path traversal out of it still
+            # 404s. It also keeps a ConfigMap edit visible without a restart.
+            - name: SERVER_DISABLE_SYMLINKS
+              value: "false"
           ports:
             - name: http
               containerPort: 8080
