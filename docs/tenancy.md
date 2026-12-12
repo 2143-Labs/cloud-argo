@@ -12,7 +12,7 @@ under the others:
 |Kernel|gVisor (`runtimeClassName: gvisor`) on every tenant pod|`platform/policy/tenant-runtimeclass.yaml` sets it; `tenant-runtimeclass-required.yaml` refuses anything else|
 |Namespaces|one Capsule `Tenant` per friend: they create and delete their own `t-<t>-<name>` namespaces, up to `maxNamespaces`|`charts/tenant/templates/tenant.yaml`, `apps/capsule.yaml`|
 |Pod spec|Pod Security Admission `restricted` at `latest` on every tenant namespace as it is created; policies that refuse node access, a `nodeName`, `externalIPs` and non-ClusterIP Services even if a namespace label is lost, pin every pod to the cloud nodes, and freeze the platform labels on the namespace|`charts/tenant/templates/namespace-policy.yaml`, `platform/policy/{tenant-no-host,tenant-cloud-only,tenant-namespace-guard}.yaml`|
-|Network|default-deny in both directions for each tenant namespace; only DNS, intra-tenant and internet egress are allowed; tenants have no NetworkPolicy writes|`charts/tenant/templates/baseline.yaml`, `platform/rbac/tenant-workloads.yaml`|
+|Network|default-deny in both directions for each tenant namespace; only DNS, intra-tenant and internet egress are allowed, plus the platform-reviewed `egress.extra` entries (one ipBlock with TCP ports each, for home services behind `wg-home`); tenants have no NetworkPolicy writes|`charts/tenant/templates/baseline.yaml`, `platform/rbac/tenant-workloads.yaml`|
 |Quota and API|one tenant-wide quota, a LimitRange in each namespace, RBAC by OIDC group through the Capsule Tenant, one Argo CD AppProject per tenant|`charts/tenant/templates/{tenant,baseline,appproject}.yaml`, `platform/rbac/tenant-workloads.yaml`|
 |Bandwidth (optional)|per-pod ingress and egress cap|`platform/policy/tenant-bandwidth.yaml`|
 |Tailnet|only members of a tenant's Pocket ID group may join; every personal device reaches `tag:kube-api` on 6443 and 30901 (capsule-proxy) and nothing else|`platform/headscale/configmap.yaml`|
@@ -87,8 +87,12 @@ t-alice-argo    Argo only  platform-owned; Application root, alice's Application
   - ExternalSecrets, with read-only access to the SecretStore.
 
   That includes reading and writing Secrets **in their own namespaces**, which are the tenant's
-  own secrets, and nothing cluster-scoped. It does not cover cert-manager kinds, CloudNativePG,
-  DaemonSets, NetworkPolicy writes, EndpointSlice writes or SecretStore writes.
+  own secrets, and nothing cluster-scoped. It does not cover cert-manager kinds, DaemonSets,
+  NetworkPolicy writes, EndpointSlice writes or SecretStore writes.
+  CloudNativePG is granted: `clusters`, `objectstores`, `scheduledbackups` and `backups` in
+  `postgresql.cnpg.io`, all namespaced onto the tenant's own namespaces, so a tenant runs its own
+  Postgres with the operator doing the pod and PVC work. The operator is cluster-wide; the tenant
+  never reaches another tenant's `Cluster` or `ObjectStore`.
 - **Quota:** one budget for the whole tenant, summed across all its namespaces and enforced at
   admission: `requests` and `limits` for CPU and memory, storage, PVCs, pods, Services, and counts
   of the objects the tenant creates. A ResourceQuota in each namespace draws on that budget, so a

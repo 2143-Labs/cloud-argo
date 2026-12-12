@@ -41,3 +41,9 @@ wildcardTLS: true
 # Private registry at registry.timestone.cloud.2143.me. Its 5 GiB volume is
 # the dotfiles-platform image on plat-bos (custom.platform.registryTenants).
 registry: {enabled: true, node: plat-bos, size: 5Gi}
+# SeaweedFS S3 at home, reached over wg-home (dotfiles nixos/platform/wg-home-peers.nix
+# carries the same /32 on the router peer, and the router's "wg: platform ->
+# seaweed s3" rule admits tcp/8333). The logs pipeline stores blobs there.
+egress:
+  extra:
+    - {cidr: "192.168.6.31/32", ports: [8333]}

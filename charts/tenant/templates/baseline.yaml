@@ -217,6 +217,22 @@ spec:
                     protocol: TCP
                   - port: 443
                     protocol: TCP
+              # Reviewed extra destinations (values.yaml egress.extra). The
+              # platform adds these after reading the tenant's values file;
+              # they exist for home services behind wg-home, whose /32s sit
+              # inside the 192.168.0.0/16 the internet rule excludes. Every
+              # entry is one ipBlock with TCP ports only, so a typo cannot
+              # open a range or a UDP path.
+              {{- range .Values.egress.extra }}
+              - to:
+                  - ipBlock:
+                      cidr: {{ required "tenant: egress.extra entry needs a cidr" .cidr | quote }}
+                ports:
+                  {{- range .ports }}
+                  - port: {{ . }}
+                    protocol: TCP
+                  {{- end }}
+              {{- end }}
         - apiVersion: v1
           kind: ServiceAccount
           metadata:
