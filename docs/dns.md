@@ -25,6 +25,25 @@ The six `*…cloud` A RRsets that used to carry this zone still exist at deSEC a
 are now invisible — the delegation intercepts them. They are removed last, if at
 all, because they are the cheapest way back (see [Going back](#going-back)).
 
+## What it depends on
+
+Four things have to hold, or the zone stops answering:
+
+- **The edge firewall allows `53/tcp` and `53/udp` from any source.** The whole
+  zone depends on it now, and the rules live in the provider's control plane,
+  not in this repository — a firewall change on an edge is a DNS change. The
+  group that carries the edge rules applies with a delay of tens of seconds, so
+  a probe taken immediately after a change proves nothing.
+- **Each node's public address matches `edgeNodes` in `values.yaml`.** dnsdist
+  binds `<that address>:53` from a table keyed on `spec.nodeName` and asserts on
+  an unknown node rather than binding `0.0.0.0:53`. A new edge needs an entry in
+  that table and in `dnsdist.conf`'s address map.
+- **The parent still delegates** — `cloud.2143.me NS ns1/ns2.2143.me` and the DS.
+- **OpenBao is reachable when the pods start.** The CSK arrives through an
+  ExternalSecret; without it the `keys` init fails closed and PowerDNS does not
+  start. That is deliberate: serving unsigned would break validating resolvers
+  instead of failing loudly.
+
 ## What runs
 
 `charts/cloud-dns/`, one Application, a DaemonSet on `2143.me/edge=true` — so
