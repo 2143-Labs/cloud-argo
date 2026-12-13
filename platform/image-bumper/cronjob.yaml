@@ -1,7 +1,9 @@
 # CronJob only; the Secret it mounts is externalsecret.yaml.
-# Two minutes: the whole point is that a push ends up deployed without anyone
+# Two minutes: the whole point is that a bump ends up deployed without anyone
 # remembering to do it, and Argo CD then polls the tenant repository on its own
-# schedule, so the observable latency is a few minutes, not one.
+# schedule, so the observable latency is a few minutes, not one. Each bump is a
+# pull request the job merges itself (see bump.sh), so that latency now includes
+# one GitHub round trip for the request and one for the merge.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
