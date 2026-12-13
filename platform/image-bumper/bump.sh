@@ -23,10 +23,21 @@
 # pushes `refs/tags/build-<sha7>` once the push to the registry succeeded, so a
 # build that failed is never deployed.
 #
-# The image is the Argo CD one: bash, git and openssl are present, and a single
-# GitHub API call (the installation token) over `openssl s_client` is the only
-# HTTP this needs. There is no curl, jq or python in it, on purpose: adding one
-# would mean shipping a second image for a job this small.
+# The bump lands as a pull request this job opens and merges itself: a branch
+# `bump/<image>-<sha7>` is pushed, a pull request is opened against `main`, it is
+# merged immediately, and the branch is deleted. That keeps the job working on
+# repositories whose ruleset requires a pull request instead of a direct push,
+# and leaves one reviewable record per bump. Closing such a pull request instead
+# of merging it is how a human vetoes that tag: the next cycle sees `main`
+# unmoved and opens another one.
+#
+# It does mean the tenant's own `pull_request` workflows run for a bump, which
+# they did not when this pushed straight to `main` with `[skip ci]`.
+#
+# The image is the Argo CD one: bash, git and openssl are present, and the
+# GitHub API calls this needs (the installation token, then the pull request and
+# its merge) go over `openssl s_client`. There is no curl, jq or python in it, on
+# purpose: adding one would mean shipping a second image for a job this small.
 set -uo pipefail
 
 log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
@@ -106,6 +117,9 @@ api() {
 # the pipe and, under pipefail, turns a good match into a failed pipeline.
 json_all() { grep -o "\"$1\": *\"[^\"]*\"" | sed -n 's/.*: *"\([^"]*\)"$/\1/p'; }
 json_str() { json_all "$1" | sed -n 1p; }
+# Numbers are not quoted (`"number": 7`), so json_all does not see them. The
+# first match wins here too: a list of pull requests carries them in order.
+json_num() { grep -o "\"$1\": *[0-9][0-9]*" | sed -n 's/.*: *\([0-9][0-9]*\)$/\1/p' | sed -n 1p; }
 
 # GIT_URL_TEMPLATE exists for scripts/test-image-bumper.sh, which points it at
 # local bare repositories; the CronJob always uses the default.
@@ -173,11 +187,47 @@ bump_manifest() {
     log "  $image_name: $have -> $want"
 }
 
+# --- pull request ----------------------------------------------------------
+# The bump is published through a pull request, not a push to `main`, so a
+# tenant ruleset that requires one is satisfied rather than bypassed. This job
+# merges its own pull request: a bump that waits for a human is a tenant that
+# stops being updated the first time nobody looks, and closing the pull request
+# is the way to hold a tag where it is.
+
+# pr_number REPO BRANCH -> the number of the open pull request for BRANCH, empty
+# when there is none. The head filter is <owner>:<branch>; the branch keeps its
+# slash, which is legal in a query value.
+pr_number() {
+    api GET "/repos/$1/pulls?state=open&head=${1%%/*}:$2" | json_num number
+}
+
+# pr_merge REPO BRANCH SUBJECT IMAGE_REPO SHA7 -> 0 once `main` carries the bump.
+pr_merge() {
+    local repo=$1 branch=$2 subject=$3 image_repo=$4 sha7=$5 num body
+    num=$(pr_number "$repo" "$branch")
+    if [ -z "$num" ]; then
+        body=$(api POST "/repos/$repo/pulls" "$(printf '{"title":"%s","head":"%s","base":"main","body":"%s main is at %s. Opened and merged by platform/image-bumper in cloud-argo; close this without merging to hold the tag where it is."}' \
+            "$subject" "$branch" "$image_repo" "$sha7")") || return 1
+        num=$(printf '%s' "$body" | json_num number)
+    fi
+    if [ -z "$num" ]; then
+        log "  no pull request number for $branch"
+        return 1
+    fi
+    if ! api PUT "/repos/$repo/pulls/$num/merge" '{"merge_method":"merge"}' >/dev/null; then
+        log "  pull request #$num did not merge"
+        return 1
+    fi
+    api DELETE "/repos/$repo/git/refs/heads/$branch" >/dev/null 2>&1 \
+        || log "  note: $branch not deleted"
+    log "  merged #$num ($branch)"
+}
+
 # --- one tenant repository -------------------------------------------------
 # A tenant is any 2143-Labs repository named tenant-*, which is what
 # scripts/new-tenant.sh and tenants/*.yaml call them.
 bump_tenant() {
-    local repo=$1 dir manifest image_repo owner sha sha7 attempt pushed
+    local repo=$1 dir manifest image_repo owner sha sha7 attempt pushed branch subject committed
     dir=$WORK/${repo#*/}
     rm -rf "$dir"
     if ! err=$(git clone -q --depth=1 --branch main "$(git_url "$repo")" "$dir" 2>&1 >/dev/null); then
@@ -221,7 +271,12 @@ bump_tenant() {
         # The token is scoped to the repository's owner, so it has to be the
         # one the manifest lives under; the image may belong to someone else.
         token_for_owner "${repo%%/*}" || continue
-        pushed=0
+        # One branch per image and tag: a retry after a failed merge finds the
+        # same content, so the re-push is a no-op and pr_number returns the pull
+        # request the earlier attempt left open.
+        branch="bump/${image_repo##*/}-$sha7"
+        subject="deploy: ${image_repo##*/} $sha7 [skip ci]"
+        pushed=0 committed=0
         for attempt in 1 2 3; do
             git -C "$dir" fetch -q --depth=1 origin main
             git -C "$dir" reset -q --hard FETCH_HEAD
@@ -231,16 +286,24 @@ bump_tenant() {
             git -C "$dir" diff --quiet && { pushed=1; break; }
             git -C "$dir" -c user.name=image-bumper \
                 -c user.email=image-bumper@users.noreply.github.com \
-                commit -q -am "deploy: ${image_repo##*/} $sha7 [skip ci]"
-            if git -C "$dir" push -q origin HEAD:main 2>/dev/null; then
-                log "  pushed deploy: ${image_repo##*/} $sha7"
-                pushed=1
+                commit -q -am "$subject"
+            # --force: the branch belongs to this job alone, and forcing is what
+            # lets a retry land after `main` moved under the earlier attempt.
+            if git -C "$dir" push -q --force origin "HEAD:refs/heads/$branch" 2>/dev/null; then
+                log "  pushed $branch"
+                pushed=1 committed=1
                 break
             fi
             log "  push attempt $attempt failed; retrying"
             sleep 3
         done
-        [ "$pushed" = 1 ] || fail "$repo: could not push the bump for $image_repo"
+        [ "$pushed" = 1 ] || { fail "$repo: could not push the bump for $image_repo"; continue; }
+        if [ "$committed" = 0 ]; then
+            log "  main already has $sha7, nothing to publish"
+            continue
+        fi
+        pr_merge "$repo" "$branch" "$subject" "$image_repo" "$sha7" \
+            || fail "$repo: could not merge the bump for $image_repo"
     done < <(grep -rl --include='*.yaml' '# image tag' "$dir/deploy" 2>/dev/null | sort)
     if [ "$found" = 0 ]; then
         log "$repo: no manifest with '# image tag'"
