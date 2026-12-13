@@ -37,10 +37,18 @@ docs/                 bootstrap, deferred components, versions, decisions
 
 ## How a change ships
 
-1. Edit a file and push to `main`.
+1. Branch, commit, open a pull request, merge it. `main` requires a pull request
+   (ruleset `main: PR to merge; no force push, no delete`), force pushes and
+   deletions are refused, and **no approvals** are required — so `gh pr merge`
+   works as an ordinary user, without `--admin`. Members with the admin role
+   keep the bypass for emergencies; on the home repository so do a deploy key
+   and the Argo CD App.
 2. `root` (wave -30) syncs `apps/`, which is every Application.
 3. Each Application syncs its component in wave order (table in
    [docs/cluster.md](docs/cluster.md#what-runs-where)).
+
+Bots follow the same path: `platform/image-bumper` opens a pull request per
+image bump and merges it itself, rather than pushing to `main`.
 
 No secrets are in this repo. Anything secret is read from OpenBao by
 ExternalSecrets ([docs/openbao.md](docs/openbao.md)).
