@@ -17,6 +17,18 @@ below, the ability to take one down without dropping a call.
 | `nyc` | `nyc-1` | `plat-nyc` | `wss://nyc.livekit.cloud.2143.me` | `31.132.60.154` TCP 7881 / UDP 7882 |
 | `dc` | `dc-1` | `plat-home` | `wss://dc.livekit.cloud.2143.me` | home WAN (dynamic), TCP 7881 / UDP 7882, dst-nat'ed to `192.168.5.50`; LAN clients use `192.168.5.50` directly |
 
+**`dc` is the default region** (Fluxer admin → Voice → Regions, a runtime setting
+rather than Git; changed from `nyc` on 2026-12-13). Fluxer has no GeoIP database
+(`FLUXER_GEOIP_DB_PATH` is unset), so every channel left on "automatic" lands on
+the default region, and `voice-rotate.py restore` sends channels back there.
+`plat-home` was chosen because it has dedicated CPU and the most headroom:
+`plat-nyc` runs out of vCPU under a large call and Contabo hides steal time,
+while `plat-bos` shows 2–7 % steal. If `dc-1` is draining, inactive or marked
+down, new calls are placed in another region (`selectServerOrFallback`), about
+30–45 s after a home outage begins. Calls already on `dc-1` drop when it goes
+down. The home upload has to carry each call's media, roughly 30 Mbit/s for
+seven people with a screen share.
+
 The Application is `apps/livekit.yaml`; the objects are in `platform/livekit/`:
 
 - `externalsecret-<r>.yaml` — Secret `livekit-<r>`: the api_secret from OpenBao
