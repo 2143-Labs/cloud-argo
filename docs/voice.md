@@ -5,9 +5,11 @@ on and three standalone LiveKit servers of its own, one per platform node. Each
 server is a Fluxer *voice server* inside a Fluxer *region*; Fluxer places a
 channel's call on one of them and is the only thing that knows where it is.
 
-Nothing here is highly available. A room lives on exactly one server, so the
-point of three servers is not failover but geography — and, with the rotation
-below, the ability to take one down without dropping a call.
+Nothing here is highly available. A room lives on exactly one server, so a call
+on a server that dies drops. The three servers give rotation (take one down
+without dropping a call, below) and a place for *new* calls to go when one is
+down. Geography only matters for channels pinned to a region: with no GeoIP
+database every automatic call goes to the default region.
 
 ## Layout
 
@@ -140,7 +142,10 @@ and the number of voice states it carries.
    inactive: one rotation at a time.
 2. Sets `draining: true` on that server, so no new call lands there.
 3. Picks the other region with the fewest voice states (`bos`, `nyc`, `dc` order
-   breaks ties) as the target.
+   breaks ties) as the target. There is no flag to choose it; to force one,
+   write `{"target": "dc", "moved": []}` to the state file below before running
+   `drain` (it honours a saved target, as after a crash). Used 2026-12-13 to move
+   a 7-person call from `nyc` to `dc` instead of the tie-winner `bos`.
 4. Lists the server's rooms through its own `ListRooms` API and, for every
    `guild_<guild>_channel_<channel>` room, reads the channel and PATCHes its
    `rtc_region` to the target. A bot that is not in that guild (403/404) leaves
@@ -235,3 +240,33 @@ Without it, that guild's calls are leftovers on every rotation: they drop for
 the length of the restart and come back on the same server, with camera and
 screen share to restart. The application
 id is under User Settings → Applications → `voice-rotate`.
+
+## Troubleshooting a user who cannot join
+
+The client's console shows `signal connected` / `connected to Livekit Server`,
+then about 15 s later `client leave request received (action=1)`, a failed
+resume and `LiveKit connection failed`, and it tries the next region with the
+same result. The server logs `participant closing` without media. Signalling
+(443, through the edges) works; the media path (UDP 7882, TCP 7881 straight to
+the node) does not. If it fails on every region, it is the user's side.
+
+To prove it, capture on the node while they join, filtered to their address:
+`tcpdump -ni any 'host <ip> and not port 443 and not port 53'`. Nothing arriving
+on 7881/7882, and our connectivity checks answered with ICMP port unreachable,
+means their packets never leave their network.
+
+Causes seen:
+
+- **Port-only dst-nat on the user's router** (2026-12-12): a user hosting their
+  own LiveKit had a hairpin rule `iifname "br0" udp dport 7882 dnat to <their
+  LiveKit>` with no destination match, so every LAN packet to *any* host on
+  7881/7882 went to their own server. `nc -zv <our node> 7881` "succeeded" while
+  our node saw nothing. Fix on their side: match the public address
+  (`ip daddr <their WAN>`) in the hairpin rule.
+- **No UDP at all** (VPN, a browser policy blocking non-proxied UDP): the
+  client offers no UDP candidates and lands on TCP 7881. It works, with more lag.
+
+A whole region on TCP is ours: before cloud-argo#128, `bos` and `nyc` mapped
+every local IPv4 address to `node_ip` and never answered IPv4 UDP checks, so
+every IPv4 client fell back to TCP. The `participant active` log line names
+the selected candidate pair; `udp4`/`udp6` is healthy.
