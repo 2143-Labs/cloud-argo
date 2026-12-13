@@ -177,31 +177,19 @@ def load_servers(client):
 def load_counts(client):
     """{server id: voice-state count}.
 
-    The endpoint's shape is not part of the contract, so the count is looked for
-    as a plain mapping, under a wrapper key, or as a list of objects.
+    The endpoint returns {"servers": [{"server_id", "voice_state_count"}], ...}.
+    Any other shape stops the script: a misread count would look like an empty
+    server, and drain would cut over with calls still on it.
     """
     data = client.admin("GET", "/admin/gateway/voice-state-counts")
-    containers = [data]
-    if isinstance(data, dict):
-        containers += [data.get("counts"), data.get("voice_state_counts"), data.get("servers")]
-    counts = {}
-
-    def record(server_id, value):
-        if server_id and isinstance(value, int) and not isinstance(value, bool):
-            counts[str(server_id)] = value
-
-    for container in containers:
-        if isinstance(container, dict):
-            for server_id, value in container.items():
-                if isinstance(value, dict):
-                    record(server_id, value.get("count"))
-                else:
-                    record(server_id, value)
-        elif isinstance(container, list):
-            for item in container:
-                if isinstance(item, dict):
-                    record(item.get("server_id") or item.get("id"), item.get("count"))
-    return counts
+    try:
+        return {
+            str(server["server_id"]): int(server["voice_state_count"])
+            for server in data["servers"]
+        }
+    except (KeyError, TypeError, ValueError):
+        keys = sorted(data) if isinstance(data, dict) else type(data).__name__
+        fail(f"unexpected /admin/gateway/voice-state-counts response (keys: {keys})")
 
 
 def b64url(raw):
