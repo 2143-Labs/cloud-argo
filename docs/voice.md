@@ -89,23 +89,62 @@ The LiveKit api key *ids* are public and live in git: `fluxer-bos-1`,
 `fluxer-nyc-1`, `fluxer-dc-1`. They are what `fluxerd voice-config --id <r>-1`
 registered and what the `keys:` block must use. Only the secret is in OpenBao.
 
-**Rotating one server's api_secret** (also the fix if a key leaks):
+**Rotating one server's api_secret** (also the fix if a key leaks). Do this
+inside a rotation, never on a live region: `--id <r>-1`, an id that is already
+registered, asks `fluxerd` for *a new config with a new secret* (its `--id` help
+says so), and it stores that secret in Fluxer at once. The running LiveKit keeps
+the old one until it restarts, so between steps 2 and 5 Fluxer mints tokens the
+server refuses and anybody joining in that window fails. Start with `drain <r>`
+(`Rotation` below), which stops new calls being placed there.
 
-1. In `fluxer-0`, re-run that server's registration, which prints a new
-   `livekit.yaml` and rotates the secret in Fluxer:
+1. `scripts/voice-rotate.py drain <r>`.
+2. In `fluxer-0`, re-register the server, writing the output to a file so the
+   secret does not land in your terminal scrollback (a transcript can capture
+   scrollback; that is how the first three secrets leaked on 2026-12-12):
    ```fish
-   kubectl --context platform-admin -n t-john-fluxer exec fluxer-0 -- fluxerd voice-config --endpoint wss://bos.livekit.cloud.2143.me --region bos --id bos-1 --ip 2.25.220.79
+   kubectl --context platform-admin -n t-john-fluxer exec fluxer-0 -- \
+     fluxerd voice-config --endpoint wss://bos.livekit.cloud.2143.me \
+       --region bos --id bos-1 --ip 2.25.220.79 > /tmp/livekit-bos.yaml
    ```
-   (`--soft-limit 50` instead of `--ip` for `dc`.)
-2. Seed the new 64-hex value: `scripts/bao-seed-platform.sh livekit` inside the
-   OpenBao pod, answer `bos-1:apiSecret` and leave the rest empty.
-3. `kubectl --context platform-admin -n livekit rollout restart deploy/livekit-bos`.
-   ESO refreshes the Secret within an hour; the restart is what makes the server
-   pick it up. Drain first if a call is likely (`Rotation` below).
+   (`--soft-limit 50` instead of `--ip` for `dc`.) The file is a whole
+   `livekit.yaml`; the secret is the value under `keys:` for `fluxer-bos-1`.
+3. Write that one value to OpenBao with a hidden prompt, so it is never in a
+   command line or in shell history:
+   ```fish
+   read -s -P 'new apiSecret: ' S; and printf '%s' $S | bao kv patch platform/livekit/bos-1 apiSecret=-; set -e S
+   ```
+   Run it where you are logged in to bao (the workstation, or the OpenBao pod).
+   `scripts/bao-seed-platform.sh livekit` is **not** the tool for this: its entry
+   asks for all five values and `store()` aborts on an empty answer, so it is for
+   first-time seeding, not for changing one.
+4. Make ESO pick it up now instead of within its hour, and check the Secret holds
+   the new value (64 characters, not the old one):
+   ```fish
+   kubectl --context platform-admin -n livekit annotate externalsecret livekit-bos force-sync=(date +%s) --overwrite
+   kubectl --context platform-admin -n livekit get secret livekit-bos -o jsonpath='{.data.apiSecret}' | base64 -d | wc -c
+   ```
+5. `kubectl --context platform-admin -n livekit rollout restart deploy/livekit-bos`
    Use `rollout restart`, never `delete pod`. The pods use host ports, and only a
    rollout waits for the old pod to exit (`strategy: Recreate`). After a delete,
    the replacement starts at once and crash-loops on
    `bind: address already in use` until the old pod's 60 s grace period ends.
+   Wait for the pod to be Ready: `kubectl --context platform-admin -n livekit get
+   pod -l app.kubernetes.io/instance=livekit-bos`.
+6. Prove both sides agree **before** putting the region back. This signs a token
+   with the value from the Secret and asks the server for its rooms, so it only
+   succeeds if LiveKit loaded the same secret. Run it from a cloud-argo checkout:
+   `[]` is a pass, an authentication error is a fail (fix it while the region is
+   still drained, and nobody notices).
+   ```fish
+   python3 -c 'import importlib.util as u; s=u.spec_from_file_location("v","scripts/voice-rotate.py"); m=u.module_from_spec(s); s.loader.exec_module(m); print(m.list_rooms("platform-admin","bos"))'
+   ```
+7. `scripts/voice-rotate.py restore <r>`, then join a call in that region.
+8. Delete the file: `shred -u /tmp/livekit-bos.yaml`.
+
+A call that stayed on the server as a leftover (a DM; `How a call moves`) may not
+come back by itself after this restart: its client holds a token signed with the
+old secret. It drops, asks Fluxer for a new one, and Fluxer may place it in
+another region. Expected; worth watching the first time.
 
 **The Admin API key expires** 365 days after it is created (admin panel →
 Configuration → Admin API Keys, name `voice-rotate`). When the script starts
@@ -119,7 +158,9 @@ Secret so ESO refreshes at once:
 
 Rotation is on demand — before a node reboot and before a LiveKit upgrade, never
 on a schedule. Node to region: **`plat-bos` → `bos`, `plat-nyc` → `nyc`,
-`plat-home` → `dc`.**
+`plat-home` → `dc`.** The script moves calls only and never touches a secret;
+rotating one is the manual procedure in `Secrets` above, done between `drain` and
+`restore`.
 
 The script is `scripts/voice-rotate.py`, Python 3 standard library only, and
 reads its secrets from the cluster. Use a checkout of `main` (the script is not
