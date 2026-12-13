@@ -317,10 +317,9 @@ def drain(client):
         time.sleep(3)
 
     if remaining:
-        # Leftovers get a last chance: an inactive server is skipped at once by
-        # Fluxer's placement, and their clients auto-rejoin elsewhere once
-        # LiveKit stops. Rooms are never deleted: that would disable the
-        # client's auto-rejoin.
+        # An inactive server gets no new calls. Leftovers stay: their clients
+        # auto-rejoin the same server once it is back (docs/voice.md). Rooms are
+        # never deleted: that would disable the client's auto-rejoin.
         set_server(client, region, is_active=False)
         print(
             f"{server_id} still carries {remaining} voice states: "
