@@ -51,8 +51,12 @@ Fluxer's side of the contract, and the reason rotation is possible:
   old one. A swap that fails or takes longer than 10 s is aborted and the client
   stays where it was.
 - DM calls, group calls, stage audience rooms and guilds without the bot cannot
-  be re-pointed. They are "leftovers": they stay on the server and reconnect by
-  themselves once it goes away.
+  be re-pointed. They are "leftovers": they stay on the server, drop when it
+  stops, and reconnect by themselves. Tested 2026-12-12 with a DM call from the
+  iOS app: the client kept its server address and rejoined the *same* server once
+  the new pod was up, even with `is_active: false`. Fluxer was never asked to
+  place it again. A leftover therefore sits out the whole restart, about 100 s
+  that time, and does not move to another region.
 
 ## Secrets
 
@@ -81,9 +85,13 @@ registered and what the `keys:` block must use. Only the secret is in OpenBao.
    (`--soft-limit 50` instead of `--ip` for `dc`.)
 2. Seed the new 64-hex value: `scripts/bao-seed-platform.sh livekit` inside the
    OpenBao pod, answer `bos-1:apiSecret` and leave the rest empty.
-3. `kubectl --context platform-admin -n livekit delete pod -l app.kubernetes.io/instance=livekit-bos`.
-   ESO refreshes the Secret within an hour; the delete is what makes the server
+3. `kubectl --context platform-admin -n livekit rollout restart deploy/livekit-bos`.
+   ESO refreshes the Secret within an hour; the restart is what makes the server
    pick it up. Drain first if a call is likely (`Rotation` below).
+   Use `rollout restart`, never `delete pod`. The pods use host ports, and only a
+   rollout waits for the old pod to exit (`strategy: Recreate`). After a delete,
+   the replacement starts at once and crash-loops on
+   `bind: address already in use` until the old pod's 60 s grace period ends.
 
 **The Admin API key expires** 365 days after it is created (admin panel →
 Configuration → Admin API Keys, name `voice-rotate`). When the script starts
@@ -129,11 +137,13 @@ and the number of voice states it carries.
    `~/.local/state/voice-rotate/`). After a crash, run `drain` again: it keeps the
    saved target and originals and only adds channels it has not moved yet.
 5. Polls the voice-state count for up to 30 s, then — if anything is still there
-   — sets `is_active: false` so those leftovers land somewhere else when the
-   server stops, and prints their room names.
+   — sets `is_active: false` so no new call is placed there, and prints the
+   leftovers' room names. Those calls stay on the server through the restart
+   (see "How a call moves").
 6. Ends with `ready for maintenance: moved N channels to <target>, M leftovers`.
 
-Then do the maintenance, and once `kubectl --context platform-admin -n livekit get
+Then do the maintenance (`kubectl --context platform-admin -n livekit rollout
+restart deploy/livekit-<r>` for a plain restart, never `delete pod`), and once `kubectl --context platform-admin -n livekit get
 pod -l app.kubernetes.io/instance=livekit-<r>` is Ready:
 
 `restore <region>`:
@@ -147,11 +157,13 @@ pod -l app.kubernetes.io/instance=livekit-<r>` is Ready:
 4. Ends with `restored <region>: N channels returned`.
 
 Room names are never deleted: a `ROOM_DELETED` event disables the client's
-auto-rejoin, which is exactly what a leftover needs.
+auto-rejoin, which is how a leftover comes back.
 
 **Unplanned outage.** Nothing needs running. Fluxer marks the server down after
-two failed health checks; calls on it reconnect elsewhere on their own, and
-camera and screen share have to be restarted. `restore` is only for a rotation
+two failed health checks. Calls on it reconnect on their own, and camera and
+screen share have to be restarted. A client that keeps retrying the dead server,
+as the iOS app did with a leftover, only comes back when that server does; this
+was not tested with an outage. `restore` is only for a rotation
 that was started by hand.
 
 **Hot-swap caveats.** Calls with an `e2ee_key` skip the hot-swap (the instance
@@ -182,7 +194,7 @@ The `wan-watch` sidecar in `livekit-dc` polls `https://api.ipify.org` every five
 minutes and, when the address changes, kills the server inside the shared process
 namespace (`shareProcessNamespace: true`, `pkill -KILL -x livekit-server`). The
 container restarts in place and STUN discovers the new address. Calls on `dc`
-reconnect elsewhere on their own — same path as an unplanned outage, and camera
+reconnect on their own, by the same path as an unplanned outage, and camera
 and screen share need restarting.
 
 Its log is the record: `kubectl --context platform-admin -n livekit logs
@@ -207,6 +219,7 @@ Install it with the authorise URL below, one guild per authorisation
 https://chat.john.cloud.2143.me/api/v1/oauth2/authorize?client_id=<application id>&scope=bot&permissions=9007199254741008
 ```
 
-Without it, that guild's calls are leftovers on every rotation: they reconnect
-when the server stops, with camera and screen share to restart. The application
+Without it, that guild's calls are leftovers on every rotation: they drop for
+the length of the restart and come back on the same server, with camera and
+screen share to restart. The application
 id is under User Settings → Applications → `voice-rotate`.
