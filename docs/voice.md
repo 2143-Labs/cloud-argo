@@ -141,10 +141,22 @@ server refuses and anybody joining in that window fails. Start with `drain <r>`
 7. `scripts/voice-rotate.py restore <r>`, then join a call in that region.
 8. Delete the file: `shred -u /tmp/livekit-bos.yaml`.
 
-A call that stayed on the server as a leftover (a DM; `How a call moves`) may not
-come back by itself after this restart: its client holds a token signed with the
-old secret. It drops, asks Fluxer for a new one, and Fluxer may place it in
-another region. Expected; worth watching the first time.
+Before step 2, check the server is really empty: `drain` reports voice states
+(Fluxer's view), not LiveKit's. `list_rooms` can still name a room after
+everyone moved, either for its 300 s empty timeout or because a **stale
+session** is in it: a client LiveKit still holds open but Fluxer has no voice
+state for, publishing no tracks. On 2026-12-14 one had sat on `dc` for 26 h.
+Restarting drops only that session, which nobody can hear or see.
+
+A session still on the server at the restart (a DM leftover, or that stale
+session) comes back by itself: its client retries with its old token, gets
+`401 token signature is invalid` (proof the old secret is dead), fetches a new
+token from Fluxer and rejoins, about 12 s on 2026-12-14. Fluxer may place it in
+another region if this one is still draining.
+
+All three were rotated this way on 2026-12-14 with a 3-person call live: `bos`
+and `nyc` empty, then `drain dc` hot-swapped the call to the rotated `bos` (the
+real-client test of its new secret) and `restore dc` brought it back.
 
 **The Admin API key expires** 365 days after it is created (admin panel →
 Configuration → Admin API Keys, name `voice-rotate`). When the script starts
