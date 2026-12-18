@@ -81,3 +81,49 @@ spec:
           operator: Equal
           value: "true"
           effect: NoSchedule
+
+  # Backups: PBM writing to B2, the bucket the OpenBao snapshots already use,
+  # under its own `mongo/` prefix. Enabling this adds a `backup-agent` sidecar to
+  # every mongod pod, so the operator rolls the members once, one at a time
+  # within the PDB above.
+  #
+  # It requires the `mongo-b2` Secret (externalsecret-b2.yaml) to exist first: a
+  # credentialsSecret that does not exist stops the mongod pods from being
+  # created at all. Seed platform/mongo/b2 before this block is merged.
+  backup:
+    enabled: true
+    # The PBM build operator 1.23.1 ships with.
+    image: percona/percona-backup-mongodb:2.15.0
+
+    storages:
+      b2:
+        type: s3
+        s3:
+          bucket: 2143-labs-public-argo
+          prefix: mongo
+          region: us-east-005
+          endpointUrl: https://s3.us-east-005.backblazeb2.com
+          credentialsSecret: mongo-b2
+
+    # One logical dump nightly, seven kept. Logical because it restores into any
+    # 8.0 build, which is the same reason the cutover dump is a mongodump.
+    tasks:
+      - name: nightly
+        enabled: true
+        schedule: "0 3 * * *"
+        storageName: b2
+        type: logical
+        compressionType: gzip
+        retention:
+          type: count
+          count: 7
+          deleteFromStorage: true
+
+    # Oplog slicing between dumps: the restore point is minutes old, not a day.
+    # The usable window is the oplog's own length, which is not sized here.
+    pitr:
+      enabled: true
+      compressionType: gzip
+    configuration:
+      backupOptions:
+        oplogSpanMin: 10
