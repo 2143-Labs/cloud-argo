@@ -21,9 +21,19 @@ cloud.2143.me.  900 IN NS ns2.2143.me.
 cloud.2143.me.  900 IN DS 31588 13 2 6c0a666c…a1f0f9
 ```
 
-The six `*…cloud` A RRsets that used to carry this zone still exist at deSEC and
-are now invisible — the delegation intercepts them. They are removed last, if at
-all, because they are the cheapest way back (see [Going back](#going-back)).
+The seven `*…cloud` A RRsets that used to carry this zone at deSEC (`cloud`,
+`*.cloud`, `*.demo.cloud`, `*.ewan.cloud`, `*.hamfie.cloud`, `*.john.cloud`,
+`*.timestone.cloud`) were deleted in the 2026-12-12 cleanup, after the DS was
+validating and the soak had passed. Backup copies of the pre-cleanup zone and the
+policy list are only in that session's baseline; recreate the A RRsets from the
+two edge IPs at TTL 900 if you need them (see [Going back](#going-back)).
+
+The `2143.me` **registration** moved from Namecheap to Porkbun on
+2026-12-17T09:09Z (transfer lock on, expiry 2028-05-02). That does not touch DNS:
+the nameservers at the registry are still `ns1.desec.io` and `ns2.desec.org`, and
+the parent zone and the `cloud` DS still live at deSEC. Do not take Porkbun's
+"move DNS to us" option while DNS is meant to stay at deSEC — a new host would
+sign the zone with a different key and the DS would mismatch until re-published.
 
 ## What it depends on
 
@@ -162,13 +172,13 @@ with `aa`, the A answer within the edge set, the challenge CNAME, exactly one
 DNSKEY, `delv` validation, an RRSIG with more than three days left, and a
 refusal for out-of-zone names — on both edges, 16 checks.
 
-**The workflow's schedule has never fired.** As of 2026-12-12,
-`gh run list --event schedule` returns nothing for this repository while the
-workflow state reads `active` and manual dispatch works; touching the file,
-disabling/enabling it and renaming it all failed to change that. Do not read a
-green workflow as a working monitor — check the schedule itself before relying
-on it, and drive it with `workflow_dispatch` or a replacement until it is
-resolved.
+**The schedule fires, but not on its 15-minute cadence.** It did not run at all
+on 2026-12-12, then fired once at 20:43Z that day; between then and 2026-12-17
+it produced 13 successful runs, roughly every four to seven hours rather than
+every 15 minutes (GitHub's scheduler throttles low-activity repos, and the state
+stays `active` throughout). Treat it as a several-times-a-day check, not a
+15-minute one: `gh run list --event schedule` is the only way to see what it is
+actually doing.
 
 A changed tenant reaches DNS in about one `zonegen` cycle plus a reload. To
 force it: `kubectl -n cloud-dns rollout restart ds/cloud-dns`.
@@ -207,8 +217,11 @@ answering.
 
 **Going back** — to deSEC answering `cloud.2143.me` again:
 
-1. Confirm the six A RRsets still exist (`desec list-rrsets 2143.me`); if the
-   cleanup already ran, recreate them from both edge IPs at TTL 900 first.
+1. The seven A RRsets were deleted on 2026-12-12. Recreate them first, both edge
+   IPs at TTL 900: `cloud`, `*.cloud`, `*.demo.cloud`, `*.ewan.cloud`,
+   `*.hamfie.cloud`, `*.john.cloud`, `*.timestone.cloud` (`desec add-record -t A
+   -s <subname> -r 2.25.220.79 -r 31.132.60.154 --ttl 900 2143.me`; the bare
+   `cloud` A may be refused while the NS exists, which is expected).
 2. Delete the NS RRset at deSEC.
 3. Keep this DaemonSet serving for at least 3600 s after the delete, so
    resolvers holding our delegation are not pointed at nothing.
