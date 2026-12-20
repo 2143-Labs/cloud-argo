@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: labs-site
+  namespace: john2143
+spec:
+  selector:
+    app.kubernetes.io/name: labs-site
+  ports:
+    - name: http
+      port: 80
+      targetPort: http

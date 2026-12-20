@@ -11,6 +11,7 @@
 # overwrites. To (re)seed only some entries, name them:
 #   sh /tmp/bao-seed-platform.sh desec argocd headscale openbao-b2 cnpg-b2 livekit
 #   sh /tmp/bao-seed-platform.sh crowdsec
+#   sh /tmp/bao-seed-platform.sh john2143-seaweedfs john2143-oauth john2143-typesense
 #
 # Exception: platform/cloud-dns/dnssec (property `private`, the cloud.2143.me
 # DNSSEC CSK) is NOT seeded here. The key is generated on workstation tmpfs by
@@ -84,11 +85,22 @@ seed() {
       k=""
       echo "  platform/crowdsec/lapi, platform/traefik/crowdsec-bouncer: generated"
       ;;
-    *) echo "error: unknown entry '$1' (desec argocd headscale openbao-b2 cnpg-b2 livekit crowdsec)" >&2; exit 1 ;;
+    john2143-seaweedfs)
+      store put john2143/seaweedfs SEAWEEDFS_ACCESS_KEY "SeaweedFS access key of the john2143-platform identity"
+      store patch john2143/seaweedfs SEAWEEDFS_SECRET_KEY "SeaweedFS secret key of the john2143-platform identity"
+      ;;
+    john2143-oauth)
+      store put john2143/oauth POCKETID_CLIENT_ID "Pocket ID client id of john2143.com"
+      store patch john2143/oauth POCKETID_CLIENT_SECRET "Pocket ID client secret of john2143.com"
+      store patch john2143/oauth DISCORD_CLIENT_ID "Discord client id of john2143.com"
+      store patch john2143/oauth DISCORD_CLIENT_SECRET "Discord client secret of john2143.com"
+      ;;
+    john2143-typesense) store put john2143/typesense api-key "Typesense API key" ;;
+    *) echo "error: unknown entry '$1' (desec argocd headscale openbao-b2 cnpg-b2 livekit crowdsec john2143-seaweedfs john2143-oauth john2143-typesense)" >&2; exit 1 ;;
   esac
 }
 
-if [ "$#" -eq 0 ]; then set -- desec argocd headscale openbao-b2 cnpg-b2 livekit crowdsec; fi
+if [ "$#" -eq 0 ]; then set -- desec argocd headscale openbao-b2 cnpg-b2 livekit crowdsec john2143-seaweedfs john2143-oauth john2143-typesense; fi
 for e in "$@"; do seed "$e"; done
 
 # Presence check: prints key names and value lengths, never values.
@@ -100,7 +112,11 @@ for pk in cert-manager/desec:token argocd/oidc:clientSecret headscale/oidc:clien
   livekit/bos-1:apiSecret livekit/nyc-1:apiSecret livekit/dc-1:apiSecret \
   livekit/voice-rotate:adminApiKey livekit/voice-rotate:botToken \
   crowdsec/lapi:csLapiSecret crowdsec/lapi:registrationToken crowdsec/lapi:bouncerKey \
-  traefik/crowdsec-bouncer:key; do
+  traefik/crowdsec-bouncer:key \
+  john2143/seaweedfs:SEAWEEDFS_ACCESS_KEY john2143/seaweedfs:SEAWEEDFS_SECRET_KEY \
+  john2143/oauth:POCKETID_CLIENT_ID john2143/oauth:POCKETID_CLIENT_SECRET \
+  john2143/oauth:DISCORD_CLIENT_ID john2143/oauth:DISCORD_CLIENT_SECRET \
+  john2143/typesense:api-key; do
   n=$(bao kv get -field="${pk#*:}" "platform/${pk%%:*}" 2>/dev/null | wc -c) || n=0
   printf '  platform/%s %s: %s\n' "${pk%%:*}" "${pk#*:}" "$( [ "$n" -gt 0 ] && echo "$n chars" || echo MISSING )"
 done

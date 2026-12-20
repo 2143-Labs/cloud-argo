@@ -1,0 +1,17 @@
+# juush (2143.me and the image hosts) and labs.2143.me, moved off DOKS.
+#
+# PSA baseline, not restricted: the app runs as root. Its upload volume is a
+# local-path hostPath PV, where fsGroup is not applied, so a non-root process
+# cannot create files in the root-owned volume directory. The containers still
+# drop every capability and forbid privilege escalation.
+#
+# A platform namespace: no 2143.me/tenant label, so the tenant policies do not
+# apply, and no 2143.me/home-allowed label, so nothing here lands on plat-home.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: john2143
+  labels:
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/audit: baseline
+    pod-security.kubernetes.io/warn: baseline

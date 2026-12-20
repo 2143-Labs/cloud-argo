@@ -1,0 +1,70 @@
+# The three gates every public john2143 route carries, in this order:
+#   crowdsec-bouncer       copied verbatim from platform/landing/middleware.yaml
+#                          (read its header before changing anything here);
+#   public-rate-limit      per-client flood backstop, and
+#   public-inflight-limit  copied from 2143-Labs/argo
+#                          workloads/gateway/templates/security-middlewares.yaml
+#                          with the values home runs (read its header before
+#                          lowering them).
+# ExtensionRefs resolve only in the route's own namespace, which is why
+# john2143 is in providers.kubernetesCRD.namespaces (platform/traefik/values.yaml).
+# The client address is the PROXY v2 source, so no ipStrategy on the rate limit.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: crowdsec-bouncer
+  namespace: john2143
+spec:
+  plugin:
+    bouncer:
+      enabled: true
+      crowdsecMode: stream
+      # Fail open on LAPI trouble: a CrowdSec outage must not take the page down.
+      updateMaxFailure: -1
+      crowdsecLapiScheme: http
+      crowdsecLapiHost: crowdsec-service.crowdsec.svc:8080
+      crowdsecLapiKeyFile: /etc/traefik/secrets/crowdsec-bouncer-key
+      crowdsecAppsecEnabled: true
+      crowdsecAppsecHost: crowdsec-appsec-service.crowdsec.svc:7422
+      # In-band only, like the LAPI's own profile: one 403 for the request, never
+      # a ban, and an unreachable AppSec does not block.
+      crowdsecAppsecFailureBlock: false
+      crowdsecAppsecUnreachableBlock: false
+      banFilePath: /etc/traefik/ban-page/ban.html
+      forwardedHeadersTrustedIps:
+        - 127.0.0.1/32
+        - ::1/128
+      clientTrustedIps:
+        # The household WAN, same value as the agent's whitelist
+        # (platform/crowdsec/manifests/agent-config.yaml).
+        - 108.56.153.222/32
+        - 10.0.0.0/8
+        - 172.16.0.0/12
+        - 192.168.0.0/16
+        - 100.64.0.0/10
+        - 127.0.0.1/32
+        - ::1/128
+        - fd00::/8
+        - fe80::/10
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: public-rate-limit
+  namespace: john2143
+spec:
+  rateLimit:
+    average: 5000
+    burst: 2500
+    period: 1m
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: public-inflight-limit
+  namespace: john2143
+spec:
+  inFlightReq:
+    amount: 2500
+    sourceCriterion:
+      ipStrategy: {}
