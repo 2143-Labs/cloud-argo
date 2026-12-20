@@ -13,10 +13,6 @@ metadata:
     # cert-manager's Gateway shim turns each listener certificateRefs secret
     # into a Certificate. HTTPS-01 issuance needs the `http` listener below.
     cert-manager.io/cluster-issuer: letsencrypt-http01
-    # A listener whose Secret does not exist yet is not served by Traefik, so a
-    # new hostname gets a self-signed placeholder until its first issuance
-    # succeeds. Issued certificates are unaffected.
-    cert-manager.io/issue-temporary-certificate: "true"
 spec:
   gatewayClassName: traefik
   listeners:
@@ -75,9 +71,12 @@ spec:
                   - landing
 
     # john2143 (platform/john2143): juush and labs.2143.me, moved off DOKS.
-    # Certificates come from letsencrypt-http01 once each name resolves here;
-    # until then the Certificate's temporary self-signed certificate (see the
-    # issue-temporary-certificate annotation above) keeps the listener valid.
+    # Certificates come from letsencrypt-http01 once each name resolves here.
+    # Traefik does not program a listener whose Secret is missing
+    # (InvalidCertificateRef), and cert-manager's Gateway shim ignores
+    # issue-temporary-certificate, so each Secret was pre-created by hand as a
+    # self-signed placeholder (annotation 2143.me/placeholder); the first
+    # successful issuance overwrites it.
 
     - name: 2143-me
       protocol: HTTPS
