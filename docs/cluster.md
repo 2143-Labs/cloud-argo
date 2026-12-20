@@ -266,8 +266,8 @@ no platform Grafana or Mimir here.
 |OpenBao raft|B2 `2143-labs-public-argo/openbao/`|hourly at :15, 30 days|
 |CNPG databases|ObjectStore through the Barman plugin|per cluster; no platform database exists yet|
 |Tenant PVCs|none|the tenant's responsibility|
-|MongoDB `mongo` (juush)|none yet (#98)|—|
-|Pre-cutover DOKS juush volumes|DO snapshots `doks-files-pvc-juush-cutover-20261220`, `doks-mongo-pvc-juush-cutover-20261220` (nyc1, tag `juush-cutover`)|one-off, taken 2026-12-20; the Released PVs' disks also remain until deleted|
+|MongoDB `mongo` (juush)|PBM to B2 `s3://2143-labs-public-argo/mongo`: nightly logical dump plus PITR oplog slices ([mongo.md](mongo.md#backups))|7 nightly dumps|
+|Pre-cutover DOKS juush volumes|DO snapshots `doks-files-pvc-juush-cutover-20261220`, `doks-mongo-pvc-juush-cutover-20261220` (nyc1, tag `juush-cutover`)|one-off, taken 2026-12-20 (the volumes themselves were deleted); keep until a PBM restore drill has passed|
 
 ## Capacity
 
