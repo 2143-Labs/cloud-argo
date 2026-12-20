@@ -5,6 +5,7 @@
 # is the only file there and is fully regenerated). Pinned by digest; conf.d,
 # /run and /var/cache/nginx are the writable paths under a read-only root, and
 # /var/log/nginx/{access,error}.log are symlinks to stdout/stderr.
+# poe.sale goes to the PoE1 trade site, poe2.sale to the PoE2 one.
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -111,7 +112,7 @@ spec:
               containerPort: 8080
           env:
             - name: REDIRECT_TARGET
-              value: "www.pathofexile.com/trade/search"
+              value: "https://pathofexile2.com/trade/search"
             - name: REDIRECT_CODE
               value: "302"
           securityContext:
