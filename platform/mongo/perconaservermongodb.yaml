@@ -107,13 +107,13 @@ spec:
           effect: NoSchedule
 
   # Backups: PBM writing to B2, the bucket the OpenBao snapshots already use,
-  # under its own `mongo/` prefix. Enabling this adds a `backup-agent` sidecar to
+  # under its own `mongo` prefix. Enabling this adds a `backup-agent` sidecar to
   # every mongod pod, so the operator rolls the members once, one at a time
   # within the PDB above.
   #
   # It requires the `mongo-b2` Secret (externalsecret-b2.yaml) to exist first: a
   # credentialsSecret that does not exist stops the mongod pods from being
-  # created at all. Seed platform/mongo/b2 before this block is merged.
+  # created at all. platform/mongo/b2 is written by scripts/tofu-b2.sh (tofu/b2).
   backup:
     enabled: true
     # The PBM build operator 1.23.1 ships with.

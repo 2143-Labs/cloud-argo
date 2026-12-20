@@ -63,7 +63,9 @@ s3://2143-labs-public-argo/mongo
   so a restore point is minutes old rather than a day. The usable window is the
   oplog's own length, which is not sized here.
 - Credentials: `mongo-b2` (keys `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`),
-  from `platform/mongo/b2` via a SecretStore in the `mongo` namespace.
+  from `platform/mongo/b2` via a SecretStore in the `mongo` namespace. The B2
+  key and that entry are owned by `tofu/b2` ([openbao.md](openbao.md#b2-keys-tofub2));
+  rotate it there, never by hand.
 
 Enabling backup adds a `backup-agent` sidecar to every mongod pod, so the members
 roll once, one at a time within the PDB.
