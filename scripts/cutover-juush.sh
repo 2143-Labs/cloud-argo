@@ -205,7 +205,7 @@ cmd_dump() {
   put_uri "$DOKS_CTX" "$DO_NS" mongo-creds server-uri "$pod" -
   counts  "$DOKS_CTX" "$DO_NS" "$pod" - "$OUT/source-counts.txt"
   run kubectl --context "$DOKS_CTX" -n "$DO_NS" exec -i "$pod" -- \
-    sh -c 'mongodump --config=/tmp/.juush-cfg --db=juush --gzip --archive=/tmp/juush.gz && rm -f /tmp/.juush-uri /tmp/.juush-cfg'
+    sh -c 'a=; grep -q authSource /tmp/.juush-uri || a=--authenticationDatabase=admin; mongodump --config=/tmp/.juush-cfg $a --db=juush --gzip --archive=/tmp/juush.gz && rm -f /tmp/.juush-uri /tmp/.juush-cfg'
   run kubectl --context "$DOKS_CTX" -n "$DO_NS" cp "$pod:/tmp/juush.gz" "$OUT/juush.gz"
   if [ "$DRY" -eq 0 ]; then
     say "  archive: $OUT/juush.gz ($(wc -c < "$OUT/juush.gz") bytes)"
