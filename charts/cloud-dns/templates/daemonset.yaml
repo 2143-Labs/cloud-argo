@@ -79,6 +79,10 @@ spec:
               value: {{ include "cloud-dns.addresses" . | quote }}
             - name: RESERVED
               value: {{ include "cloud-dns.reserved" . | quote }}
+            - name: TENANT_ZONE
+              value: {{ include "cloud-dns.tenantZone" . | quote }}
+            - name: STATIC_ZONES
+              value: {{ include "cloud-dns.staticZones" . | quote }}
           securityContext:
             runAsUser: 953
             runAsGroup: 953
@@ -99,9 +103,9 @@ spec:
             - name: kube-api-access
               mountPath: /var/run/secrets/kubernetes.io/serviceaccount
               readOnly: true
-        # Import the CSK into the bind key database and fail closed if the key
-        # there does not match the DS this build expects. Numeric uid, so
-        # runAsNonRoot can verify it.
+        # Import each zone's CSK into the bind key database and fail closed if a
+        # key there does not match the DS this build expects for that zone.
+        # Numeric uid, so runAsNonRoot can verify it.
         - name: keys
           image: {{ .Values.pdnsImage }}
           command:
@@ -109,20 +113,29 @@ spec:
             - -c
             - |
               set -eu
-              C=/etc/pdns-cloud; DB=/var/lib/pdns/dnssec.db; Z=cloud.2143.me
+              C=/etc/pdns-cloud; DB=/var/lib/pdns/dnssec.db
               [ -s "$DB" ] || pdnsutil --config-dir=$C create-bind-db "$DB"
-              n=$(pdnsutil --config-dir=$C zone show $Z 2>/dev/null | grep -c '^ID = ' || true)
-              [ "$n" = 0 ] && pdnsutil --config-dir=$C zone import-key $Z /keys/csk.private active ksk published
-              out=$(pdnsutil --config-dir=$C zone show $Z)
-              [ "$(printf '%s\n' "$out" | grep -c '^ID = ')" = 1 ] || { echo "cloud-dns: expected exactly 1 key"; exit 1; }
-              printf '%s\n' "$out" | grep -qF "DS = $EXPECTED_DS" || { echo "cloud-dns: key in $DB does not match expected DS"; exit 1; }
-              printf '%s\n' "$out"
+              for spec in $ZONE_KEYS; do
+                Z=${spec%%=*}; key=${spec#*=}
+                n=$(pdnsutil --config-dir=$C zone show "$Z" 2>/dev/null | grep -c '^ID = ' || true)
+                if [ "$n" = 0 ]; then
+                  pdnsutil --config-dir=$C zone import-key "$Z" "/keys/$key" active ksk published
+                fi
+                out=$(pdnsutil --config-dir=$C zone show "$Z")
+                [ "$(printf '%s\n' "$out" | grep -c '^ID = ')" = 1 ] || { echo "cloud-dns: $Z: expected exactly 1 key"; exit 1; }
+                ds=$(printf '%s\n' "$EXPECTED_DS" | grep -F "$Z. IN DS " | head -1)
+                [ -n "$ds" ] || { echo "cloud-dns: $Z: no expected DS"; exit 1; }
+                printf '%s\n' "$out" | grep -qF "DS = $ds" || { echo "cloud-dns: $Z: key in $DB does not match expected DS"; exit 1; }
+                printf '%s\n' "$out"
+              done
           env:
             - name: EXPECTED_DS
               valueFrom:
                 configMapKeyRef:
                   name: cloud-dns-config
                   key: expected-ds
+            - name: ZONE_KEYS
+              value: {{ include "cloud-dns.zoneKeys" . | quote }}
           securityContext:
             runAsUser: 953
             runAsGroup: 953
@@ -237,6 +250,10 @@ spec:
               value: {{ include "cloud-dns.addresses" . | quote }}
             - name: RESERVED
               value: {{ include "cloud-dns.reserved" . | quote }}
+            - name: TENANT_ZONE
+              value: {{ include "cloud-dns.tenantZone" . | quote }}
+            - name: STATIC_ZONES
+              value: {{ include "cloud-dns.staticZones" . | quote }}
           securityContext:
             runAsUser: 953
             runAsGroup: 953
@@ -257,7 +274,7 @@ spec:
             - name: kube-api-access
               mountPath: /var/run/secrets/kubernetes.io/serviceaccount
               readOnly: true
-        # bind-check-interval is the backstop; this makes a tenant change land in
+        # bind-check-interval is the backstop; this makes a zone change land in
         # about five seconds instead of fifteen, without a full restart.
         - name: reload
           image: {{ .Values.pdnsImage }}
@@ -265,10 +282,18 @@ spec:
             - /bin/sh
             - -c
             - |
-              l=
+              set -u
+              {{- range $z := .Values.zones }}
+              l_{{ $z.name | replace "." "_" }}=""
+              {{- end }}
               while sleep 5; do
-                m=$(stat -c %Y /zones/cloud.2143.me.zone 2>/dev/null) || continue
-                [ "$m" = "$l" ] || { pdns_control --socket-dir=/run/pdns bind-reload-now cloud.2143.me && l=$m; }
+              {{- range $z := .Values.zones }}
+                if m=$(stat -c %Y /zones/{{ $z.name }}.zone 2>/dev/null); then
+                  if [ "$m" != "$l_{{ $z.name | replace "." "_" }}" ]; then
+                    pdns_control --socket-dir=/run/pdns bind-reload-now {{ $z.name }} && l_{{ $z.name | replace "." "_" }}=$m
+                  fi
+                fi
+              {{- end }}
               done
           securityContext:
             runAsUser: 953

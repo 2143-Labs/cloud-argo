@@ -10,9 +10,9 @@ data:
   pdns.conf: |
 {{ .Files.Get "files/pdns.conf" | indent 4 }}
   named.conf: |
-{{ .Files.Get "files/named.conf" | indent 4 }}
+{{ tpl (.Files.Get "files/named.conf") . | indent 4 }}
   dnsdist.conf: |
-{{ .Files.Get "files/dnsdist.conf" | indent 4 }}
+{{ tpl (.Files.Get "files/dnsdist.conf") . | indent 4 }}
   zonegen.py: |
 {{ .Files.Get "files/zonegen.py" | indent 4 }}
   # Produced by scripts/cloud-dns-keygen.sh on workstation tmpfs (H10 in the

@@ -9,8 +9,9 @@ reachable.
 
 |Name|Answered by|Reachable through|
 |---|---|---|
-|`2143.me` and everything outside `cloud`|deSEC (`ns1.desec.io`, `ns2.desec.org`)|the parent zone, unchanged|
+|Rest of `2143.me` (outside `cloud`)|deSEC (`ns1.desec.io`, `ns2.desec.org`)|the parent zone, unchanged|
 |`cloud.2143.me` and everything below|our PowerDNS, both edges|parent NS delegation + DS|
+|`sunspot.pet` and everything below|our PowerDNS, both edges|registrar NS delegation (`ns1.2143.me`, `ns2.2143.me`) + DS|
 
 `ns1.2143.me` is `2.25.220.79` (plat-bos), `ns2.2143.me` is `31.132.60.154`
 (plat-nyc). The parent holds only the delegation:
@@ -20,6 +21,20 @@ cloud.2143.me.  900 IN NS ns1.2143.me.
 cloud.2143.me.  900 IN NS ns2.2143.me.
 cloud.2143.me.  900 IN DS 31588 13 2 6c0a666c…a1f0f9
 ```
+
+`sunspot.pet` is registered at Porkbun and was delegated from deSEC to the same
+two nameservers; its zone is static (apex and wildcard only, no tenant logic):
+
+```
+sunspot.pet.  IN NS ns1.2143.me.
+sunspot.pet.  IN NS ns2.2143.me.
+sunspot.pet.  IN DS 34249 13 2 b74351c4…8d4823
+```
+
+The names `ns1.2143.me` and `ns2.2143.me` are registered as host objects (glue
+records) on `2143.me` at Porkbun. `.me` and `.pet` are both Identity Digital,
+which refuses an NS reference to an in-zone host that does not exist at the
+registry — the host objects are what made the `sunspot.pet` delegation possible.
 
 The seven `*…cloud` A RRsets that used to carry this zone at deSEC (`cloud`,
 `*.cloud`, `*.demo.cloud`, `*.ewan.cloud`, `*.hamfie.cloud`, `*.john.cloud`,
@@ -48,7 +63,9 @@ Four things have to hold, or the zone stops answering:
   binds `<that address>:53` from a table keyed on `spec.nodeName` and asserts on
   an unknown node rather than binding `0.0.0.0:53`. A new edge needs an entry in
   that table and in `dnsdist.conf`'s address map.
-- **The parent still delegates** — `cloud.2143.me NS ns1/ns2.2143.me` and the DS.
+- **The parent and the registrar still delegate** — `cloud.2143.me NS
+  ns1/ns2.2143.me` at deSEC and `sunspot.pet NS ns1/ns2.2143.me` at Porkbun,
+  each with its matching DS.
 - **OpenBao is reachable when the pods start.** The CSK arrives through an
   ExternalSecret; without it the `keys` init fails closed and PowerDNS does not
   start. That is deliberate: serving unsigned would break validating resolvers
@@ -63,14 +80,14 @@ plat-bos and plat-nyc, never plat-home.
 |---|---|
 |`dnsdist`|hostNetwork, binds that node's public address on `:53`, forwards to PowerDNS on loopback. Everything public-facing is a dnsdist decision.|
 |`pdns`|PowerDNS authoritative 5.1.7 on `127.0.0.1:5300`, bind backend, zone file under `/zones`|
-|`reload`|`pdns_control reload` when the zone file changes, checked every 5 s|
-|`zonegen`|re-renders the zone on its own interval|
+|`reload`|`pdns_control reload` when a zone file changes, checked every 5 s|
+|`zonegen`|re-renders the zones on its own interval|
 
 Init containers run in order: `fix-perms` (host dirs to uid 953), `zonegen-once`
-(the zone must exist before pdns starts), `keys` (imports the CSK).
+(the zone files must exist before pdns starts), `keys` (imports each zone's CSK).
 
-`dnsdist` refuses `ANY`, `AXFR`, `IXFR` and every name outside
-`cloud.2143.me.` before a backend is queried, and rate-limits per source address:
+`dnsdist` refuses `ANY`, `AXFR`, `IXFR` and every name outside the zones listed
+in `values.yaml` before a backend is queried, and rate-limits per source address:
 over 20 qps over UDP it answers `TC` so the client retries over TCP, over 100 qps
 it drops. Being refused is the designed answer — `dig any` and `dig axfr`
 returning `REFUSED` is not a fault.
@@ -81,6 +98,10 @@ returning `REFUSED` is not a fault.
 `2143.me/tenant` in `traefik`, and renders a tenant for each one whose hostnames
 include `*.<tenant>.cloud.2143.me`. Names in `values.yaml` `reserved`
 (`argo`, `bao`, `net`, `whoami`, …) are platform names and never become tenants.
+
+`values.yaml` `zones` is the list of zones: `kind: tenants` is the Gateway-derived
+zone; `kind: static` zones (currently `sunspot.pet`) get just the apex and `*`
+rows from the same `ifurlup` expression, with no tenant records.
 
 |Record|TTL|Meaning|
 |---|---|---|
@@ -112,24 +133,31 @@ resolvers a little later, bounded by the 30 s TTL plus their own caching.
 
 ## DNSSEC
 
-One CSK, algorithm 13, tag `31588`. The private half lives in OpenBao at
-`platform/cloud-dns/dnssec` (field `private`), is pulled into the namespace by an
-ExternalSecret, and imported by the `keys` init into
-`/var/lib/pdns/dnssec.db` on each edge. `files/expected-ds.txt` records the DS
-that key must produce; `keys` fails closed if the imported key does not match
-it. `scripts/cloud-dns-anchor.conf` holds the same key as a trust anchor for
-`delv`.
+Each zone has its own CSK, algorithm 13:
 
-The chart cannot rotate the key: `keys` asserts **exactly one** key, so there is
-no publish-both-then-swap window. A rotation is a DS-first dance — see
+| Zone | Tag | OpenBao path |
+|---|---|---|
+| `cloud.2143.me` | `31588` | `platform/cloud-dns/dnssec` |
+| `sunspot.pet` | `34249` | `platform/cloud-dns/dnssec-sunspot` |
+
+Each private half is in OpenBao (field `private`), pulled into the namespace by
+the ExternalSecret (as `/keys/csk.private` and `/keys/sunspot.private`), and
+imported by the `keys` init into `/var/lib/pdns/dnssec.db` on each edge.
+`files/expected-ds.txt` records one DS line per zone; `keys` fails closed if a
+zone's imported key does not match its DS line. `scripts/cloud-dns-anchor.conf`
+holds only the `cloud.2143.me` key as a trust anchor for `delv`.
+
+The chart cannot rotate a key: `keys` asserts **exactly one** key per zone, so
+there is no publish-both-then-swap window. A rotation is a DS-first dance — see
 [Recovery](#recovery).
 
-Verify the delegation is signed end to end:
+Verify the delegations are signed end to end:
 
 ```bash
 dig +dnssec @1.1.1.1 x.<tenant>.cloud.2143.me A     # expect flags: … ad
 delv -a scripts/cloud-dns-anchor.conf +root=cloud.2143.me x.<tenant>.cloud.2143.me A
                                                      # expect "; fully validated"
+dig +dnssec @1.1.1.1 sunspot.pet SOA                # expect flags: … ad
 ```
 
 ## ACME
@@ -158,6 +186,7 @@ owns those names.
 ```bash
 # authoritative answer, straight to one edge
 dig +norec @2.25.220.79 cloud.2143.me SOA
+dig +norec @31.132.60.154 sunspot.pet SOA
 dig +norec @31.132.60.154 x.<tenant>.cloud.2143.me A
 
 # through the delegation
@@ -209,10 +238,11 @@ instead of failing with it. The zone then answers unsigned, which resolvers trea
 as insecure rather than broken.
 
 **Key loss or compromise.** Delete the DS **first** so the zone goes insecure
-rather than `SERVFAIL`, then generate a new key (`scripts/cloud-dns-keygen.sh`),
-write it to OpenBao, remove `/var/lib/pdns/dnssec.db` on both edges so `keys`
-re-imports, update `files/expected-ds.txt` and `scripts/cloud-dns-anchor.conf`,
-and publish the new DS last. Never leave a DS published for a key that is not
+rather than `SERVFAIL`, then generate a new key for that zone
+(`ZONE=<zone> scripts/cloud-dns-keygen.sh`), write it to the zone's OpenBao
+path, remove `/var/lib/pdns/dnssec.db` on both edges so `keys` re-imports, update
+`files/expected-ds.txt` and (for `cloud`) `scripts/cloud-dns-anchor.conf`, and
+publish the new DS last. Never leave a DS published for a key that is not
 answering.
 
 **Going back** — to deSEC answering `cloud.2143.me` again:
