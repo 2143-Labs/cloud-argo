@@ -1,0 +1,10 @@
+# The identity scripts/tofu-b2.sh logs in to OpenBao as to write the platform's
+# B2 keys (tofu/b2). The OpenBao kubernetes role tofu-b2
+# (scripts/bao-bootstrap.sh) is bound to exactly this ServiceAccount in this
+# namespace, with policy tofu-b2; scripts/tofu-b2.sh mints its tokens with
+# `kubectl create token`.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: tofu-b2
+  namespace: openbao
