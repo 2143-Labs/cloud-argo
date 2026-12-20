@@ -1,7 +1,8 @@
 # Hourly OpenBao raft snapshots to Backblaze B2.
 #
-# Needs the B2 application key in OpenBao at platform/openbao/b2-snapshots and
-# the kubernetes-auth role `openbao-snapshot` (scripts/bao-bootstrap.sh).
+# Needs the B2 application key in OpenBao at platform/openbao/b2-snapshots,
+# written by scripts/tofu-b2.sh (tofu/b2), and the kubernetes-auth role
+# `openbao-snapshot` (scripts/bao-bootstrap.sh).
 #
 # It lives beside the OpenBao namespace, not inside the OpenBao release: the
 # agent is a plain CronJob and must not inherit the chart's lifecycle.

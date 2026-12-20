@@ -19,7 +19,7 @@
 #   * KV v2 mount `platform/`
 #   * OIDC auth (Pocket ID) + role `default` for the platform-admins group
 #   * policies: platform-admin, eso-<namespace>, eso-registry, openbao-snapshot,
-#     tenant-provisioner
+#     tenant-provisioner, tofu-b2
 #   * kubernetes role registry (ServiceAccount eso in any registry-* namespace,
 #     used by every tenant registry; see eso-registry below)
 #   * kubernetes role tenant-provisioner (ServiceAccount openbao/tenant-provisioner,
@@ -194,6 +194,24 @@ path "sys/storage/raft/snapshot" {
 POLICY
 say "policy openbao-snapshot: written"
 
+# tofu-b2: scripts/tofu-b2.sh (tofu/b2) writes each B2 key straight to the
+# consumer's platform/<ns>/b2 or platform/<ns>/b2-* entry, and nothing else.
+bao policy write tofu-b2 - >/dev/null <<'POLICY'
+path "platform/data/+/b2" {
+  capabilities = ["create", "read", "update", "delete"]
+}
+path "platform/data/+/b2-*" {
+  capabilities = ["create", "read", "update", "delete"]
+}
+path "platform/metadata/+/b2" {
+  capabilities = ["read", "delete"]
+}
+path "platform/metadata/+/b2-*" {
+  capabilities = ["read", "delete"]
+}
+POLICY
+say "policy tofu-b2: written"
+
 # tenant-provisioner: what charts/tenant/files/bao-tenant.sh needs when the
 # tenant chart's Job runs it, and nothing more. Root-namespace policies apply
 # to child namespaces as <ns>/<path>; "+" matches exactly one whole segment,
@@ -256,6 +274,10 @@ bao write auth/kubernetes/role/openbao-snapshot \
   policies=openbao-snapshot \
   ttl=1h >/dev/null
 say "kubernetes role openbao-snapshot: written"
+
+# scripts/tofu-b2.sh logs in with a token of ServiceAccount openbao/tofu-b2.
+bao write auth/kubernetes/role/tofu-b2 bound_service_account_names=tofu-b2 bound_service_account_namespaces=openbao policies=tofu-b2 ttl=15m >/dev/null
+say "kubernetes role tofu-b2: written"
 
 # Every tenant registry's ESO: ServiceAccount eso in any registry-* namespace
 # (glob), with the templated policy eso-registry.
@@ -346,8 +368,9 @@ in git):
   platform/cert-manager/desec      token
   platform/argocd/oidc             clientSecret
   platform/headscale/oidc          clientSecret
-  platform/openbao/b2-snapshots    AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY
-  platform/cnpg-system/b2          AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY
+
+The B2 keys (platform/{openbao/b2-snapshots,cnpg-system/b2,mongo/b2}) are
+written by scripts/tofu-b2.sh apply (tofu/b2), never seeded by hand.
 
 Seed them with scripts/bao-seed-platform.sh (prompts with echo off, stores
 without a trailing newline). Do not use `bao kv put key=-` by hand: it keeps
