@@ -1,0 +1,138 @@
+# juush web server (2143.me, i.2143.me and the other image-host names).
+#
+# Same image and environment as the DOKS copy it replaces, with the home
+# services addressed directly: the voters reach SeaweedFS S3 (.31), Temporal
+# (.20) and Typesense (.34) through wg-home (dotfiles nixos/platform/wg-home.nix).
+# The Temporal worker stays on the home cluster.
+#
+# Runs as root (see namespace.yaml): the local-path volume ignores fsGroup.
+# Recreate, because the RWO local-path volume cannot be mounted twice.
+#
+# replicas is created at 0 and then owned by `kubectl scale`: apps/john2143.yaml
+# ignores it (RespectIgnoreDifferences). On its first start the app creates the
+# juush collections and indexes and adopts the volume's .volume-id (its Temporal
+# ingest queue), so it must not start until the database is restored and the
+# DOKS volume (with the DOKS pod's .volume-id) is copied in - otherwise the
+# restore refuses a non-empty juush, or two pods poll one ingest queue.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: john2143-com
+  namespace: john2143
+spec:
+  replicas: 0
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: john2143-com
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: john2143-com
+    spec:
+      # Cloud only: plat-home is tainted and must never serve public traffic.
+      nodeSelector:
+        2143.me/site: cloud
+      terminationGracePeriodSeconds: 150
+      containers:
+        - name: john2143-com
+          image: ghcr.io/john2143/john2143.com:246
+          ports:
+            - name: http
+              containerPort: 3000
+          env:
+            - name: RUN_MODE
+              value: server
+            - name: PORT
+              value: "3000"
+            - name: IP
+              value: 0.0.0.0
+            - name: NODE_ENV
+              value: production
+            - name: MINIO_ENDPOINT_URL
+              value: http://192.168.6.31:8333
+            - name: MINIO_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: seaweedfs-credentials
+                  key: SEAWEEDFS_ACCESS_KEY
+            - name: MINIO_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: seaweedfs-credentials
+                  key: SEAWEEDFS_SECRET_KEY
+            - name: BUCKET
+              value: imagehost-files
+            - name: FOLDER
+              value: public-prod
+            - name: DB
+              valueFrom:
+                secretKeyRef:
+                  name: mongo-creds
+                  key: server-uri
+            - name: AUTH_CALLBACK_BASE
+              value: https://2143.me
+            - name: POCKETID_ISSUER
+              value: https://au.2143.me
+            - name: POCKETID_ADMIN_GROUP
+              value: admin
+            - name: POCKETID_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: oauth-creds
+                  key: POCKETID_CLIENT_ID
+            - name: POCKETID_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: oauth-creds
+                  key: POCKETID_CLIENT_SECRET
+            - name: DISCORD_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: oauth-creds
+                  key: DISCORD_CLIENT_ID
+            - name: DISCORD_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: oauth-creds
+                  key: DISCORD_CLIENT_SECRET
+            - name: TEMPORAL_ADDRESS
+              value: 192.168.6.20:7233
+            - name: TYPESENSE_URL
+              value: http://192.168.6.34:8108
+            - name: TYPESENSE_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: typesense
+                  key: api-key
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 768Mi
+          volumeMounts:
+            - name: data-volume
+              mountPath: /app/juushFiles
+      volumes:
+        - name: data-volume
+          persistentVolumeClaim:
+            claimName: john2143-com-files

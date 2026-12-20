@@ -13,6 +13,10 @@ metadata:
     # cert-manager's Gateway shim turns each listener certificateRefs secret
     # into a Certificate. HTTPS-01 issuance needs the `http` listener below.
     cert-manager.io/cluster-issuer: letsencrypt-http01
+    # A listener whose Secret does not exist yet is not served by Traefik, so a
+    # new hostname gets a self-signed placeholder until its first issuance
+    # succeeds. Issued certificates are unaffected.
+    cert-manager.io/issue-temporary-certificate: "true"
 spec:
   gatewayClassName: traefik
   listeners:
@@ -69,3 +73,288 @@ spec:
                 operator: In
                 values:
                   - landing
+
+    # john2143 (platform/john2143): juush and labs.2143.me, moved off DOKS.
+    # Certificates come from letsencrypt-http01 once each name resolves here;
+    # until then the Certificate's temporary self-signed certificate (see the
+    # issue-temporary-certificate annotation above) keeps the listener valid.
+
+    - name: 2143-me
+      protocol: HTTPS
+      port: 9443
+      hostname: 2143.me
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: 2143-me-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values:
+                  - john2143
+
+    - name: 2143-moe
+      protocol: HTTPS
+      port: 9443
+      hostname: 2143.moe
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: 2143-moe-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values:
+                  - john2143
+
+    - name: 2143-gay
+      protocol: HTTPS
+      port: 9443
+      hostname: 2143.gay
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: 2143-gay-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values:
+                  - john2143
+
+    - name: devolved-us
+      protocol: HTTPS
+      port: 9443
+      hostname: devolved.us
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: devolved-us-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values:
+                  - john2143
+
+    - name: prod-john2143-com
+      protocol: HTTPS
+      port: 9443
+      hostname: prod.john2143.com
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: prod-john2143-com-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values:
+                  - john2143
+
+    - name: up-brick-gay
+      protocol: HTTPS
+      port: 9443
+      hostname: up.brick.gay
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: up-brick-gay-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values:
+                  - john2143
+
+    - name: i-2143-me
+      protocol: HTTPS
+      port: 9443
+      hostname: i.2143.me
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: i-2143-me-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values:
+                  - john2143
+
+    - name: i-2143-moe
+      protocol: HTTPS
+      port: 9443
+      hostname: i.2143.moe
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: i-2143-moe-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values:
+                  - john2143
+
+    - name: i-2143-gay
+      protocol: HTTPS
+      port: 9443
+      hostname: i.2143.gay
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: i-2143-gay-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values:
+                  - john2143
+
+    - name: i-devolved-us
+      protocol: HTTPS
+      port: 9443
+      hostname: i.devolved.us
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: i-devolved-us-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values:
+                  - john2143
+
+    - name: i-brick-gay
+      protocol: HTTPS
+      port: 9443
+      hostname: i.brick.gay
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: i-brick-gay-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values:
+                  - john2143
+
+    - name: i-dsstar-us
+      protocol: HTTPS
+      port: 9443
+      hostname: i.dsstar.us
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: i-dsstar-us-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values:
+                  - john2143
+
+    - name: i-9s-pics
+      protocol: HTTPS
+      port: 9443
+      hostname: i.9s.pics
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: i-9s-pics-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values:
+                  - john2143
+
+    - name: labs-2143-me
+      protocol: HTTPS
+      port: 9443
+      hostname: labs.2143.me
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: labs-2143-me-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values:
+                  - john2143

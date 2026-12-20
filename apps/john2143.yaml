@@ -1,0 +1,49 @@
+# juush (2143.me, the i.<domain> image hosts) and labs.2143.me, moved off DOKS.
+# Database: the john2143 user of the mongo replica set (apps/mongo.yaml). Home
+# services (SeaweedFS S3, Temporal, Typesense) are reached over wg-home; the
+# Temporal worker stays on the home cluster.
+#
+# Wave 5 like the other public apps: it needs the Gateway (-7), the issuer (-5),
+# CrowdSec (1) behind its Middleware and the mongo replica set (3).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: john2143
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+spec:
+  project: platform
+  source:
+    repoURL: https://github.com/2143-Labs/cloud-argo.git
+    targetRevision: main
+    path: platform/john2143
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: john2143
+  ignoreDifferences:
+    # The Gateway API defaulting adds group/kind to parentRefs and weight to
+    # backendRefs; the same noise apps/landing.yaml ignores.
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      jqPathExpressions:
+        - .spec.parentRefs[].group
+        - .spec.parentRefs[].kind
+        - .spec.rules[].backendRefs[].weight
+    # The web Deployment is scaled by hand during the cutover
+    # (platform/john2143/deployment-web.yaml); git only sets its initial 0.
+    - group: apps
+      kind: Deployment
+      name: john2143-com
+      jsonPointers:
+        - /spec/replicas
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+      - RespectIgnoreDifferences=true

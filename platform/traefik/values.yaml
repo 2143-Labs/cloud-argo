@@ -132,6 +132,7 @@ providers:
     namespaces:
       - openbao
       - landing
+      - john2143
     allowCrossNamespace: false
     allowExternalNameServices: false
   kubernetesIngress:

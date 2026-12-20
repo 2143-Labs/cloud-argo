@@ -1,0 +1,15 @@
+# Upload cache of the web pod. The app serves a local file first and falls back
+# to SeaweedFS (imagehost-files); the DOKS volume (19 GB) is copied in once
+# during the cutover. local-path binds to the node the pod first lands on.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: john2143-com-files
+  namespace: john2143
+spec:
+  storageClassName: local-path
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 50Gi

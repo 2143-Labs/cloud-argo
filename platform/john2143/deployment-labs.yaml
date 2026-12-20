@@ -1,0 +1,65 @@
+# labs.2143.me: the 2143-Labs static site, moved off DOKS. Runs as uid 101, the
+# unprivileged user the DOKS copy already used with this image; /tmp is the
+# only writable path.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: labs-site
+  namespace: john2143
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: labs-site
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: labs-site
+    spec:
+      # Cloud only: plat-home is tainted and must never serve public traffic.
+      nodeSelector:
+        2143.me/site: cloud
+      containers:
+        - name: labs-site
+          image: ghcr.io/2143-labs/site:9
+          ports:
+            - name: http
+              containerPort: 8080
+          securityContext:
+            runAsUser: 101
+            runAsGroup: 101
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 2
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 5
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 500m
+              memory: 96Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}

@@ -1,0 +1,226 @@
+# The app's own hostnames, one route per Gateway listener (platform/gateway/gateway.yaml).
+# sectionName is mandatory: without it a route also attaches to the plain-HTTP
+# listener and would win over the catch-all HTTPS redirect.
+# Filters: CrowdSec gate, then the rate and in-flight limits (middlewares.yaml).
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: web-2143-me
+  namespace: john2143
+spec:
+  parentRefs:
+    - name: platform
+      namespace: traefik
+      sectionName: 2143-me
+  hostnames:
+    - 2143.me
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: traefik.io
+            kind: Middleware
+            name: crowdsec-bouncer
+        - type: ExtensionRef
+          extensionRef:
+            group: traefik.io
+            kind: Middleware
+            name: public-rate-limit
+        - type: ExtensionRef
+          extensionRef:
+            group: traefik.io
+            kind: Middleware
+            name: public-inflight-limit
+      backendRefs:
+        - name: john2143-com
+          port: 80
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: web-2143-moe
+  namespace: john2143
+spec:
+  parentRefs:
+    - name: platform
+      namespace: traefik
+      sectionName: 2143-moe
+  hostnames:
+    - 2143.moe
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: traefik.io
+            kind: Middleware
+            name: crowdsec-bouncer
+        - type: ExtensionRef
+          extensionRef:
+            group: traefik.io
+            kind: Middleware
+            name: public-rate-limit
+        - type: ExtensionRef
+          extensionRef:
+            group: traefik.io
+            kind: Middleware
+            name: public-inflight-limit
+      backendRefs:
+        - name: john2143-com
+          port: 80
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: web-2143-gay
+  namespace: john2143
+spec:
+  parentRefs:
+    - name: platform
+      namespace: traefik
+      sectionName: 2143-gay
+  hostnames:
+    - 2143.gay
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: traefik.io
+            kind: Middleware
+            name: crowdsec-bouncer
+        - type: ExtensionRef
+          extensionRef:
+            group: traefik.io
+            kind: Middleware
+            name: public-rate-limit
+        - type: ExtensionRef
+          extensionRef:
+            group: traefik.io
+            kind: Middleware
+            name: public-inflight-limit
+      backendRefs:
+        - name: john2143-com
+          port: 80
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: web-devolved-us
+  namespace: john2143
+spec:
+  parentRefs:
+    - name: platform
+      namespace: traefik
+      sectionName: devolved-us
+  hostnames:
+    - devolved.us
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: traefik.io
+            kind: Middleware
+            name: crowdsec-bouncer
+        - type: ExtensionRef
+          extensionRef:
+            group: traefik.io
+            kind: Middleware
+            name: public-rate-limit
+        - type: ExtensionRef
+          extensionRef:
+            group: traefik.io
+            kind: Middleware
+            name: public-inflight-limit
+      backendRefs:
+        - name: john2143-com
+          port: 80
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: web-prod-john2143-com
+  namespace: john2143
+spec:
+  parentRefs:
+    - name: platform
+      namespace: traefik
+      sectionName: prod-john2143-com
+  hostnames:
+    - prod.john2143.com
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: traefik.io
+            kind: Middleware
+            name: crowdsec-bouncer
+        - type: ExtensionRef
+          extensionRef:
+            group: traefik.io
+            kind: Middleware
+            name: public-rate-limit
+        - type: ExtensionRef
+          extensionRef:
+            group: traefik.io
+            kind: Middleware
+            name: public-inflight-limit
+      backendRefs:
+        - name: john2143-com
+          port: 80
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: web-up-brick-gay
+  namespace: john2143
+spec:
+  parentRefs:
+    - name: platform
+      namespace: traefik
+      sectionName: up-brick-gay
+  hostnames:
+    - up.brick.gay
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: traefik.io
+            kind: Middleware
+            name: crowdsec-bouncer
+        - type: ExtensionRef
+          extensionRef:
+            group: traefik.io
+            kind: Middleware
+            name: public-rate-limit
+        - type: ExtensionRef
+          extensionRef:
+            group: traefik.io
+            kind: Middleware
+            name: public-inflight-limit
+      backendRefs:
+        - name: john2143-com
+          port: 80
