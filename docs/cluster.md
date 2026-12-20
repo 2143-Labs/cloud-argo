@@ -41,6 +41,12 @@ afterwards; doing so means rebuilding the cluster.
 `plat-home` is behind the home NAT. It dials both cloud nodes over `wg-plat`, with a keepalive
 of 25 s, and the cloud nodes learn its endpoint from that.
 
+Do not push bulk data from home over `wg-plat` or `wg-home`. On 2026-12-20 an ~85 Mbps copy
+(`kubectl exec | tar` through the API on `plat-home`) made `plat-bos`'s provider drop every new
+UDP flow from the home WAN for ~35 min. `plat-home` went NotReady, and the home → Mongo
+split-horizon rides the same path. Copy bulk data over TCP straight to a cloud node instead
+(ssh, rate-limited). Tracked on card #902.
+
 ### What is open to the internet
 
 |Port|Nodes|Why|
