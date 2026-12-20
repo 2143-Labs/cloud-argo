@@ -1,0 +1,108 @@
+# mongo-wg-proxy: the home cluster's way into the replica set. On each voter a
+# host-network nginx (stream only, plain TCP) listens on 30017/30018/30019 and
+# forwards each port to one member's Service (service-external.yaml). Home
+# clients reach the voters' wg-home addresses through the home router's
+# wg-platform tunnel (masqueraded to 10.98.0.1).
+#
+# Exposure: nginx binds every address, and the voters' firewall opens
+# 30017-30019 on wg-home only (dotfiles nixos/platform/wg-home.nix); the public
+# NIC, wg-plat and cni0 drop them. TLS passes through untouched, so mongod
+# still sees the client's SNI and answers with the `wg` horizon.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mongo-wg-proxy
+  namespace: mongo
+data:
+  nginx.conf: |
+    worker_processes 1;
+    pid /tmp/nginx.pid;
+    error_log /dev/stderr warn;
+    events {
+      worker_connections 1024;
+    }
+    stream {
+      # Mongo connections are long-lived; drivers heartbeat every ~10 s.
+      proxy_timeout 1h;
+      proxy_connect_timeout 5s;
+      server {
+        listen 30017;
+        proxy_pass mongo-rs0-0-wg.mongo.svc.cluster.local:27017;
+      }
+      server {
+        listen 30018;
+        proxy_pass mongo-rs0-1-wg.mongo.svc.cluster.local:27017;
+      }
+      server {
+        listen 30019;
+        proxy_pass mongo-rs0-2-wg.mongo.svc.cluster.local:27017;
+      }
+    }
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: mongo-wg-proxy
+  namespace: mongo
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mongo-wg-proxy
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mongo-wg-proxy
+    spec:
+      # Only the voters have wg-home.
+      nodeSelector:
+        2143.me/edge: "true"
+      hostNetwork: true
+      # Resolve the member Services from the host network namespace.
+      dnsPolicy: ClusterFirstWithHostNet
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: nginx
+          image: docker.io/nginxinc/nginx-unprivileged:1.31-alpine
+          ports:
+            - name: rs0-0
+              containerPort: 30017
+            - name: rs0-1
+              containerPort: 30018
+            - name: rs0-2
+              containerPort: 30019
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          readinessProbe:
+            tcpSocket:
+              port: 30017
+          livenessProbe:
+            tcpSocket:
+              port: 30017
+            initialDelaySeconds: 5
+          resources:
+            requests:
+              cpu: 5m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+          volumeMounts:
+            - name: config
+              mountPath: /etc/nginx/nginx.conf
+              subPath: nginx.conf
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: mongo-wg-proxy
+        - name: tmp
+          emptyDir: {}
