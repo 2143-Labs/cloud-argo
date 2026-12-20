@@ -12,6 +12,7 @@
 #   sh /tmp/bao-seed-platform.sh desec argocd headscale openbao-b2 cnpg-b2 livekit
 #   sh /tmp/bao-seed-platform.sh crowdsec
 #   sh /tmp/bao-seed-platform.sh john2143-seaweedfs john2143-oauth john2143-typesense john2143-mongo
+#   sh /tmp/bao-seed-platform.sh mongo-b2
 #
 # Exception: platform/cloud-dns/dnssec (property `private`, the cloud.2143.me
 # DNSSEC CSK) is NOT seeded here. The key is generated on workstation tmpfs by
@@ -61,6 +62,12 @@ seed() {
       store put cnpg-system/b2 AWS_ACCESS_KEY_ID "B2 keyID of the cnpg/platform/ key"
       store patch cnpg-system/b2 AWS_SECRET_ACCESS_KEY "B2 applicationKey of the cnpg/platform/ key"
       ;;
+    mongo-b2)
+      # PBM backups (platform/mongo perconaservermongodb spec.backup); the key
+      # is restricted to the 2143-labs-public-argo bucket and the mongo/ prefix.
+      store put mongo/b2 AWS_ACCESS_KEY_ID "B2 keyID of the mongo/ key"
+      store patch mongo/b2 AWS_SECRET_ACCESS_KEY "B2 applicationKey of the mongo/ key"
+      ;;
     livekit)
       store put livekit/bos-1 apiSecret "LiveKit api_secret of bos-1 (64 hex, from fluxerd voice-config)"
       store put livekit/nyc-1 apiSecret "LiveKit api_secret of nyc-1 (64 hex, from fluxerd voice-config)"
@@ -102,11 +109,11 @@ seed() {
       bao kv get -field=password platform/mongo/appuser | bao kv put platform/john2143/mongo password=- >/dev/null
       echo "  platform/john2143/mongo password: copied from platform/mongo/appuser"
       ;;
-    *) echo "error: unknown entry '$1' (desec argocd headscale openbao-b2 cnpg-b2 livekit crowdsec john2143-seaweedfs john2143-oauth john2143-typesense john2143-mongo)" >&2; exit 1 ;;
+    *) echo "error: unknown entry '$1' (desec argocd headscale openbao-b2 cnpg-b2 mongo-b2 livekit crowdsec john2143-seaweedfs john2143-oauth john2143-typesense john2143-mongo)" >&2; exit 1 ;;
   esac
 }
 
-if [ "$#" -eq 0 ]; then set -- desec argocd headscale openbao-b2 cnpg-b2 livekit crowdsec john2143-seaweedfs john2143-oauth john2143-typesense; fi
+if [ "$#" -eq 0 ]; then set -- desec argocd headscale openbao-b2 cnpg-b2 mongo-b2 livekit crowdsec john2143-seaweedfs john2143-oauth john2143-typesense; fi
 for e in "$@"; do seed "$e"; done
 
 # Presence check: prints key names and value lengths, never values.
@@ -115,6 +122,7 @@ echo "Check (key: length):"
 for pk in cert-manager/desec:token argocd/oidc:clientSecret headscale/oidc:clientSecret \
   openbao/b2-snapshots:AWS_ACCESS_KEY_ID openbao/b2-snapshots:AWS_SECRET_ACCESS_KEY \
   cnpg-system/b2:AWS_ACCESS_KEY_ID cnpg-system/b2:AWS_SECRET_ACCESS_KEY \
+  mongo/appuser:password mongo/b2:AWS_ACCESS_KEY_ID mongo/b2:AWS_SECRET_ACCESS_KEY \
   livekit/bos-1:apiSecret livekit/nyc-1:apiSecret livekit/dc-1:apiSecret \
   livekit/voice-rotate:adminApiKey livekit/voice-rotate:botToken \
   crowdsec/lapi:csLapiSecret crowdsec/lapi:registrationToken crowdsec/lapi:bouncerKey \
