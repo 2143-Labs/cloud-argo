@@ -35,9 +35,32 @@ FORCE=${FORCE:-0}
 # freeze that skips one of them is not a freeze.
 FREEZE_TARGETS=(
   "$HOME_CTX default john2143-com"
-  "$HOME_CTX default john2143-com-worker-242"
   "$DOKS_CTX default john2143-com"
 )
+# Temporal creates one Deployment per worker build id (john2143-com-worker-<n>):
+# discover them by label instead of pinning a build number.
+while IFS= read -r w; do
+  [ -n "$w" ] && FREEZE_TARGETS+=("$HOME_CTX default $w")
+done < <(kubectl --context "$HOME_CTX" -n default get deploy \
+  -l temporal.io/deployment-name=john2143-com-worker \
+  -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}')
+# A failed lookup must not turn into a freeze that leaves the workers running.
+[ "${#FREEZE_TARGETS[@]}" -gt 2 ] \
+  || { echo "error: no john2143-com-worker deployment found in $HOME_CTX/default" >&2; exit 1; }
+
+# Each writer's replica count is owned by a controller that puts it back within
+# a minute of a plain `kubectl scale`: home john2143-com by Argo (selfHeal, app
+# imageserver), the worker Deployments by temporal-worker-controller (from the
+# WorkerDeployment, itself synced by Argo app john2143-worker), DOKS
+# john2143-com by Flux (Kustomization prod, 1m interval). The freeze pauses
+# each one before scaling, and unfreeze resumes them.
+HOME_ARGO_APPS=(imageserver john2143-worker)
+WORKER_CR=${WORKER_CR:-john2143-com-worker}
+DOKS_FLUX_KS=${DOKS_FLUX_KS:-prod}
+# KEEP_DOKS_FROZEN=1 unfreeze: restart only the home writers and leave DOKS
+# john2143-com at 0 with Flux suspended (after the repoint, DOKS holds the
+# frozen snapshot and must not serve or write).
+KEEP_DOKS_FROZEN=${KEEP_DOKS_FROZEN:-0}
 
 DRY=0
 case "${1:-}" in
@@ -106,14 +129,60 @@ counts() { # <ctx> <ns> <pod> <container|-> <outfile>
   "${args[@]}" | sort > "$file"
 }
 
+pause_controllers() {
+  local app wr
+  for app in "${HOME_ARGO_APPS[@]}"; do
+    [ "$DRY" -eq 1 ] || printf 'argo %s %s\n' "$HOME_CTX" "$app" >> "$STATE"
+    say "  pause Argo app $app (skip-reconcile)"
+    run kubectl --context "$HOME_CTX" -n argocd annotate application "$app" \
+      argocd.argoproj.io/skip-reconcile=true --overwrite
+  done
+  wr=$(kubectl --context "$HOME_CTX" -n default get workerdeployments.temporal.io "$WORKER_CR" \
+    -o jsonpath='{.spec.replicas}') || die "no WorkerDeployment $WORKER_CR in $HOME_CTX/default"
+  [ "$DRY" -eq 1 ] || printf 'workerdeployment %s default %s=%s\n' "$HOME_CTX" "$WORKER_CR" "${wr:-unset}" >> "$STATE"
+  say "  WorkerDeployment $WORKER_CR: replicas ${wr:-unset} -> 0"
+  run kubectl --context "$HOME_CTX" -n default patch workerdeployments.temporal.io "$WORKER_CR" \
+    --type=merge -p '{"spec":{"replicas":0}}'
+  [ "$DRY" -eq 1 ] || printf 'flux %s flux-system %s\n' "$DOKS_CTX" "$DOKS_FLUX_KS" >> "$STATE"
+  say "  suspend Flux Kustomization $DOKS_FLUX_KS"
+  run kubectl --context "$DOKS_CTX" -n flux-system patch kustomizations.kustomize.toolkit.fluxcd.io \
+    "$DOKS_FLUX_KS" --type=merge -p '{"spec":{"suspend":true}}'
+}
+
+# Every writer at 0 replicas with no pod left, and still at 0 after a grace
+# period (a controller that was not paused would have scaled it back by then).
+wait_frozen() {
+  [ "$DRY" -eq 1 ] && { say "  would wait until every writer has 0 replicas and no pods"; return 0; }
+  local t ctx ns deploy spec live deadline=$((SECONDS + 180)) pass
+  for pass in drain hold; do
+    [ "$pass" = hold ] && { say "  holding 45s to prove nothing scales them back"; sleep 45; }
+    while :; do
+      local busy=""
+      for t in "${FREEZE_TARGETS[@]}"; do
+        read -r ctx ns deploy <<<"$t"
+        spec=$(kubectl --context "$ctx" -n "$ns" get deploy "$deploy" -o jsonpath='{.spec.replicas}')
+        live=$(kubectl --context "$ctx" -n "$ns" get deploy "$deploy" -o jsonpath='{.status.replicas}')
+        [ "$spec" = 0 ] && [ "${live:-0}" = 0 ] || busy="$busy $ctx/$deploy(spec=$spec,pods=${live:-0})"
+      done
+      [ -z "$busy" ] && break
+      [ "$pass" = hold ] && die "freeze did not hold:$busy - run unfreeze"
+      [ "$SECONDS" -lt "$deadline" ] || die "writers did not stop:$busy - run unfreeze"
+      sleep 5
+    done
+  done
+  say "  frozen: every writer at 0, no pods"
+}
+
 cmd_freeze() {
   say "freeze: stopping every writer to juush"
   mkdir -p "$OUT"
   if [ "$DRY" -eq 1 ]; then
-    say "  would write $STATE with frozen=1 and each deployment's current replicas"
+    say "  would write $STATE with frozen=1, the paused controllers and each deployment's current replicas"
   else
+    [ -r "$STATE" ] && grep -qx 'frozen=1' "$STATE" && die "already frozen ($STATE); unfreeze first"
     printf 'frozen=1\n' > "$STATE"
   fi
+  pause_controllers
   for t in "${FREEZE_TARGETS[@]}"; do
     read -r ctx ns deploy <<<"$t"
     local replicas
@@ -124,6 +193,7 @@ cmd_freeze() {
     say "  $ctx/$ns/$deploy: $replicas -> 0"
     run kubectl --context "$ctx" -n "$ns" scale deploy "$deploy" --replicas=0
   done
+  wait_frozen
   say "state: $STATE  (rollback: $(basename "$0") unfreeze)"
 }
 
@@ -203,12 +273,52 @@ cmd_verify() {
 
 cmd_unfreeze() {
   need_state
+  if grep -qx 'frozen=0' "$STATE"; then say "unfreeze: not frozen, nothing to do"; return 0; fi
+  # After a KEEP_DOKS_FROZEN unfreeze the home writers already run on the new
+  # database; a plain unfreeze (e.g. a late failsafe) must not bring DOKS back.
+  # ROLLBACK_DOKS=1 is the deliberate way to restart DOKS from here.
+  if grep -qx 'frozen=doks-only' "$STATE" && [ "${ROLLBACK_DOKS:-0}" != 1 ]; then
+    say "unfreeze: home writers already restarted; DOKS stays down (ROLLBACK_DOKS=1 to restart it)"
+    return 0
+  fi
   say "unfreeze: restarting the writers where they were"
+  [ "$KEEP_DOKS_FROZEN" = 1 ] && say "  KEEP_DOKS_FROZEN=1: $DOKS_CTX john2143-com stays at 0, Flux stays suspended"
+  local tag ctx ns spec
   while read -r tag ctx ns spec; do
     [ "$tag" = replicas ] || continue
+    if [ "$KEEP_DOKS_FROZEN" = 1 ] && [ "$ctx" = "$DOKS_CTX" ]; then continue; fi
     say "  $ctx/$ns/${spec%%=*}: 0 -> ${spec##*=}"
     run kubectl --context "$ctx" -n "$ns" scale deploy "${spec%%=*}" --replicas="${spec##*=}"
   done < "$STATE"
+  while read -r tag ctx ns spec; do
+    case "$tag" in
+      workerdeployment)
+        if [ "${spec##*=}" = unset ]; then
+          say "  WorkerDeployment ${spec%%=*}: replicas 0 -> unset"
+          run kubectl --context "$ctx" -n "$ns" patch workerdeployments.temporal.io "${spec%%=*}" \
+            --type=json -p '[{"op":"remove","path":"/spec/replicas"}]'
+        else
+          say "  WorkerDeployment ${spec%%=*}: replicas 0 -> ${spec##*=}"
+          run kubectl --context "$ctx" -n "$ns" patch workerdeployments.temporal.io "${spec%%=*}" \
+            --type=merge -p "{\"spec\":{\"replicas\":${spec##*=}}}"
+        fi ;;
+      argo)
+        say "  resume Argo app $ns"
+        run kubectl --context "$ctx" -n argocd annotate application "$ns" argocd.argoproj.io/skip-reconcile- ;;
+      flux)
+        [ "$KEEP_DOKS_FROZEN" = 1 ] && continue
+        say "  resume Flux Kustomization $spec"
+        run kubectl --context "$ctx" -n "$ns" patch kustomizations.kustomize.toolkit.fluxcd.io "$spec" \
+          --type=merge -p '{"spec":{"suspend":false}}' ;;
+    esac
+  done < "$STATE"
+  if [ "$DRY" -eq 0 ]; then
+    if [ "$KEEP_DOKS_FROZEN" = 1 ]; then
+      sed -i 's/^frozen=1$/frozen=doks-only/' "$STATE"
+    else
+      sed -i 's/^frozen=1$/frozen=0/' "$STATE"
+    fi
+  fi
 }
 
 # Proves the plumbing before anything is frozen: the pods resolve, the tools
@@ -252,6 +362,17 @@ cmd_status() {
       "$(kubectl --context "$ctx" -n "$ns" get deploy "$deploy" \
         -o jsonpath='{.status.readyReplicas}/{.spec.replicas}' 2>/dev/null || echo missing)"
   done
+  say "controllers:"
+  local app
+  for app in "${HOME_ARGO_APPS[@]}"; do
+    printf '  argo %-16s skip-reconcile=%s\n' "$app" \
+      "$(kubectl --context "$HOME_CTX" -n argocd get application "$app" \
+        -o jsonpath='{.metadata.annotations.argocd\.argoproj\.io/skip-reconcile}' 2>/dev/null)"
+  done
+  printf '  workerdeployment %s replicas=%s\n' "$WORKER_CR" \
+    "$(kubectl --context "$HOME_CTX" -n default get workerdeployments.temporal.io "$WORKER_CR" -o jsonpath='{.spec.replicas}' 2>/dev/null)"
+  printf '  flux %s suspend=%s\n' "$DOKS_FLUX_KS" \
+    "$(kubectl --context "$DOKS_CTX" -n flux-system get kustomizations.kustomize.toolkit.fluxcd.io "$DOKS_FLUX_KS" -o jsonpath='{.spec.suspend}' 2>/dev/null)"
   say "platform replica set:"
   kubectl --context "$PLATFORM_CTX" -n "$MONGO_NS" get psmdb mongo \
     -o jsonpath='  {.status.ready}/{.status.size} ready, {.status.state}{"\n"}' 2>/dev/null || echo "  not found"
