@@ -1,0 +1,56 @@
+# poe.sale and poe2.sale. CrowdSec gate only, no rate limits (the landing page's
+# precedent for static content, same as labs).
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: poe-sale
+  namespace: john2143
+spec:
+  parentRefs:
+    - name: platform
+      namespace: traefik
+      sectionName: poe-sale
+  hostnames:
+    - poe.sale
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: traefik.io
+            kind: Middleware
+            name: crowdsec-bouncer
+      backendRefs:
+        - name: poe-sale-redirector
+          port: 80
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: poe2-sale
+  namespace: john2143
+spec:
+  parentRefs:
+    - name: platform
+      namespace: traefik
+      sectionName: poe2-sale
+  hostnames:
+    - poe2.sale
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: traefik.io
+            kind: Middleware
+            name: crowdsec-bouncer
+      backendRefs:
+        - name: poe2-sale-redirector
+          port: 80
