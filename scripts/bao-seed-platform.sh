@@ -9,10 +9,11 @@
 # Each value is read from the terminal with echo off and written without a
 # trailing newline; nothing reaches argv, history or the screen. Re-running
 # overwrites. To (re)seed only some entries, name them:
-#   sh /tmp/bao-seed-platform.sh desec argocd headscale openbao-b2 cnpg-b2 livekit
+#   sh /tmp/bao-seed-platform.sh desec argocd headscale livekit
 #   sh /tmp/bao-seed-platform.sh crowdsec
 #   sh /tmp/bao-seed-platform.sh john2143-seaweedfs john2143-oauth john2143-typesense john2143-mongo
-#   sh /tmp/bao-seed-platform.sh mongo-b2
+#
+# B2 keys (platform/{openbao/b2-snapshots,cnpg-system/b2,mongo/b2}) are written by scripts/tofu-b2.sh, never here.
 #
 # Exception: platform/cloud-dns/dnssec (property `private`, the cloud.2143.me
 # DNSSEC CSK) is NOT seeded here. The key is generated on workstation tmpfs by
@@ -54,20 +55,6 @@ seed() {
     desec) store put cert-manager/desec token "deSEC token (cloud-cert-manager)" ;;
     argocd) store put argocd/oidc clientSecret "Pocket ID client secret of cloud-argocd" ;;
     headscale) store put headscale/oidc clientSecret "Pocket ID client secret of cloud-headscale" ;;
-    openbao-b2)
-      store put openbao/b2-snapshots AWS_ACCESS_KEY_ID "B2 keyID of the openbao/ key"
-      store patch openbao/b2-snapshots AWS_SECRET_ACCESS_KEY "B2 applicationKey of the openbao/ key"
-      ;;
-    cnpg-b2)
-      store put cnpg-system/b2 AWS_ACCESS_KEY_ID "B2 keyID of the cnpg/platform/ key"
-      store patch cnpg-system/b2 AWS_SECRET_ACCESS_KEY "B2 applicationKey of the cnpg/platform/ key"
-      ;;
-    mongo-b2)
-      # PBM backups (platform/mongo perconaservermongodb spec.backup); the key
-      # is restricted to the 2143-labs-public-argo bucket and the mongo/ prefix.
-      store put mongo/b2 AWS_ACCESS_KEY_ID "B2 keyID of the mongo/ key"
-      store patch mongo/b2 AWS_SECRET_ACCESS_KEY "B2 applicationKey of the mongo/ key"
-      ;;
     livekit)
       store put livekit/bos-1 apiSecret "LiveKit api_secret of bos-1 (64 hex, from fluxerd voice-config)"
       store put livekit/nyc-1 apiSecret "LiveKit api_secret of nyc-1 (64 hex, from fluxerd voice-config)"
@@ -109,11 +96,11 @@ seed() {
       bao kv get -field=password platform/mongo/appuser | bao kv put platform/john2143/mongo password=- >/dev/null
       echo "  platform/john2143/mongo password: copied from platform/mongo/appuser"
       ;;
-    *) echo "error: unknown entry '$1' (desec argocd headscale openbao-b2 cnpg-b2 mongo-b2 livekit crowdsec john2143-seaweedfs john2143-oauth john2143-typesense john2143-mongo)" >&2; exit 1 ;;
+    *) echo "error: unknown entry '$1' (desec argocd headscale livekit crowdsec john2143-seaweedfs john2143-oauth john2143-typesense john2143-mongo)" >&2; exit 1 ;;
   esac
 }
 
-if [ "$#" -eq 0 ]; then set -- desec argocd headscale openbao-b2 cnpg-b2 mongo-b2 livekit crowdsec john2143-seaweedfs john2143-oauth john2143-typesense; fi
+if [ "$#" -eq 0 ]; then set -- desec argocd headscale livekit crowdsec john2143-seaweedfs john2143-oauth john2143-typesense; fi
 for e in "$@"; do seed "$e"; done
 
 # Presence check: prints key names and value lengths, never values.

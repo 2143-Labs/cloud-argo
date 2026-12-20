@@ -175,9 +175,10 @@ runs a raft voter on every node, `plat-home` included. Everything else runs on t
 
 Moved here from DOKS on 2026-12-20; the DOKS copy is gone (2143-k8s#30).
 
-- `platform/john2143` serves 14 hostnames through the Gateway: `2143.me`, `2143.moe`, `2143.gay`
+- `platform/john2143` serves 16 hostnames through the Gateway: `2143.me`, `2143.moe`, `2143.gay`
   and `devolved.us`, the `i.` host of each of those four, and `prod.john2143.com`,
-  `up.brick.gay`, `i.brick.gay`, `i.dsstar.us`, `i.9s.pics` and `labs.2143.me`. The apex
+  `up.brick.gay`, `i.brick.gay`, `i.dsstar.us`, `i.9s.pics`, `labs.2143.me`, `poe.sale` and
+  `poe2.sale`. The apex
   A records point at both voters. Their certificates come from `letsencrypt-http01`.
 - The app's database is the `mongo` replica set (`juush`, user `john2143`).
 - The home cluster still runs a `john2143-com` web pod and the Temporal worker. Both reach the same

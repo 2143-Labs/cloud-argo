@@ -81,7 +81,7 @@ bao token revoke -self   # with the root token, not the OIDC token
 
 Names and keys only; values never enter git. Seed or rotate them with
 `scripts/bao-seed-platform.sh` (all, or name entries: `desec argocd headscale
-openbao-b2 cnpg-b2 livekit`); it prompts with echo off and stores values without the
+livekit`); it prompts with echo off and stores values without the
 trailing newline a hand-typed `bao kv put key=-` would keep.
 
 | Path (KV v2, under `platform/`) | Keys | Used by |
@@ -89,14 +89,77 @@ trailing newline a hand-typed `bao kv put key=-` would keep.
 | `platform/cert-manager/desec` | `token` | deSEC DNS-01 ClusterIssuer (wave 2) |
 | `platform/argocd/oidc` | `clientSecret` | Argo CD SSO (`apps/argocd-sso.yaml`) |
 | `platform/headscale/oidc` | `clientSecret` | headscale OIDC (`apps/headscale.yaml`) |
-| `platform/openbao/b2-snapshots` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | hourly raft snapshots |
-| `platform/cnpg-system/b2` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | CNPG/Barman object store |
+| `platform/openbao/b2-snapshots` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | hourly raft snapshots; written by `scripts/tofu-b2.sh` (tofu/b2) |
+| `platform/cnpg-system/b2` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | CNPG/Barman object store; written by `scripts/tofu-b2.sh` (tofu/b2) |
+| `platform/mongo/b2` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | PBM backups; written by `scripts/tofu-b2.sh` (tofu/b2) |
 | `platform/livekit/{bos-1,nyc-1,dc-1}` | `apiSecret` | the three Fluxer voice servers (`apps/livekit.yaml`, `docs/voice.md`) |
 | `platform/livekit/voice-rotate` | `adminApiKey`, `botToken` | `scripts/voice-rotate.py`, through Secret `livekit/voice-rotate` (`apps/livekit.yaml`) |
 
 Naming convention: `platform/<namespace>/<name>`. The OIDC client secret for
 `cloud-openbao` is *not* stored here; it is written straight into
 `auth/oidc/config` by the bootstrap script.
+
+## B2 keys (tofu/b2)
+
+Every B2 application key the platform uses is created by OpenTofu
+(`tofu/b2/main.tf`, `local.consumers`). Each key is restricted to bucket
+`2143-labs-public-argo` and its consumer's prefix, and tofu writes it straight
+to `platform/<ns>/b2` (or `b2-*`) with the keys `AWS_ACCESS_KEY_ID` and
+`AWS_SECRET_ACCESS_KEY`. Nobody copies a key by hand.
+
+| Consumer | B2 prefix | Platform OpenBao path |
+|---|---|---|
+| `mongo` (PBM) | `mongo` | `platform/mongo/b2` |
+| `openbao` (raft snapshots) | `openbao/` | `platform/openbao/b2-snapshots` |
+| `cnpg` (Barman) | `cnpg/platform/` | `platform/cnpg-system/b2` |
+
+`scripts/tofu-b2.sh` reads every credential for the one command and writes none
+to disk. The B2 key-manager key, the state passphrase and the state backend
+(home SeaweedFS, shared with edge-tofu) come from tailnet OpenBao
+(`consumers/cloud-argo/tofu-b2/*`, `consumers/edge/s3`). Platform OpenBao is
+reached with a 15-minute token from Kubernetes role `tofu-b2` (ServiceAccount
+`openbao/tofu-b2`, policy `tofu-b2`: only `platform/*/b2` and `platform/*/b2-*`).
+
+**Prerequisites:** a tailnet OpenBao session on arch
+(`ssh -t arch bao login -method=oidc`) and `kubectl --context platform-admin`.
+
+**Run:**
+
+```sh
+scripts/tofu-b2.sh init
+scripts/tofu-b2.sh plan
+scripts/tofu-b2.sh apply
+```
+
+**Add a consumer:**
+
+1. Add one `local.consumers` entry in `tofu/b2/main.tf` (key name, prefix,
+   OpenBao path under `platform/`, ending in `b2` or `b2-<name>`).
+2. Add an ExternalSecret reading `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`
+   from that path.
+3. Apply.
+
+**Rotate:**
+
+1. `scripts/tofu-b2.sh apply -replace='b2_application_key.consumer["<name>"]'`
+   (the old key is deleted, the new one written to OpenBao).
+2. Force-sync the consumer's ExternalSecret:
+   `kubectl -n <ns> annotate externalsecret <name> force-sync=$(date +%s) --overwrite`.
+
+**Break-glass** (the key-manager key is lost or leaked):
+
+1. Log in to the B2 web console as the account owner.
+2. Generate a new master application key (Account → Application Keys). This
+   invalidates only the previous master key; standard keys keep working.
+3. Mint a new key manager (the web UI cannot grant `writeKeys`):
+   `B2_APPLICATION_KEY_ID=<master id> B2_APPLICATION_KEY=<master key> backblaze-b2 key create tofu-b2-key-manager listKeys,writeKeys,deleteKeys,listBuckets`
+   (`nix shell nixpkgs#backblaze-b2`; it prints `<keyId> <applicationKey>`).
+4. Store the two values at tailnet `consumers/cloud-argo/tofu-b2/b2-admin`
+   (`key_id`, `application_key`).
+5. Delete the old manager: `backblaze-b2 key delete <old id>`.
+
+**Never** put a B2 key in OpenBao by hand, and never run
+`scripts/bao-bootstrap.sh` against the live server.
 
 ## Auto-unseal proof
 
