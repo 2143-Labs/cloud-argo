@@ -48,7 +48,7 @@ spec:
       size: 3
 
       # Home clients (the juush worker and home john2143-com) reach the set over
-      # wg-home through the NodePorts in service-external.yaml. A replica-set
+      # wg-home through mongo-wg-proxy on the voters (wg-proxy.yaml). A replica-set
       # client follows the hosts the server advertises, and the in-cluster FQDNs
       # do not resolve at home, so each member also answers as a `wg` horizon:
       # home lan-dns maps mongo-rs0-N.wg.2143.me to a voter's wg-home address.
