@@ -1,10 +1,23 @@
 # Pinned by digest: this runs on the edge nodes with hostNetwork and answers
-# every name under cloud.2143.me, so a silent tag move is not acceptable.
+# every name under the zones below, so a silent tag move is not acceptable.
 pdnsImage: docker.io/powerdns/pdns-auth-51:5.1.7@sha256:a8e7fafd960caec0253d63cb0bac5ee0620d5e8ea34e942b023240f19fcdc556
 dnsdistImage: docker.io/powerdns/dnsdist-21:2.1.4@sha256:ec1347acec79e331b70516ca34a97f19f9f7e193fdd0010431278a9c21817d23
 pythonImage: docker.io/library/python:3.13.18-alpine3.24@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
 
-zone: cloud.2143.me
+# The zones this DaemonSet is authoritative for. `kind: tenants` is the
+# Gateway-derived zone (the cloud.2143.me model); `kind: static` zones get the
+# apex and wildcard LUA health records only. Each zone has its own CSK in
+# OpenBao at platform/<secretPath> (field `private`), mounted into the pod as
+# /keys/<keyFile>, and its own DS line in files/expected-ds.txt.
+zones:
+  - name: cloud.2143.me
+    kind: tenants
+    secretPath: cloud-dns/dnssec
+    keyFile: csk.private
+  - name: sunspot.pet
+    kind: static
+    secretPath: cloud-dns/dnssec-sunspot
+    keyFile: sunspot.private
 
 # The two edges that answer. A third entry would need its own public address and
 # an entry in dnsdist.conf's NODE_NAME table.
@@ -23,16 +36,16 @@ addresses:
   - 2.25.220.79
   - 31.132.60.154
 
-# Names the platform owns under the zone; a Gateway whose tenant label matches
+# Names the platform owns under the tenant zone; a Gateway whose tenant label matches
 # one of these is never rendered as a tenant (and the chart cannot create one:
 # tenant.validate refuses the same list).
 reserved:
   [argo, bao, net, whoami, kube, ts, acme, ns1, ns2, www, members, livekit]
 
 openbao:
-  # The CSK lives at platform/cloud-dns/dnssec, written by hand from workstation
-  # tmpfs (scripts/cloud-dns-keygen.sh + an OIDC session on the OpenBao UI).
-  secretPath: cloud-dns/dnssec
+  # Each zone's CSK lives at platform/<zones[].secretPath>, written by hand from
+  # workstation tmpfs (scripts/cloud-dns-keygen.sh + an OIDC session on the
+  # OpenBao UI).
   role: cloud-dns
   caConfigMap: openbao-ca
   caKey: ca.crt
