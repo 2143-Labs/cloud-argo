@@ -1,0 +1,156 @@
+# poe.sale / poe2.sale redirectors, moved off DOKS. zappi/redirector is nginx
+# 1.19 running as uid 101 with the redirect baked into its conf.d server block
+# on port 8080 (the image's REDIRECT_* env vars are inert but kept). Pinned by
+# digest; only /run and /var/cache/nginx need to be writable under a read-only
+# root, and /var/log/nginx/{access,error}.log are symlinks to stdout/stderr.
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: poe-sale-redirector
+  namespace: john2143
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: poe-sale-redirector
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: poe-sale-redirector
+    spec:
+      # Cloud only: plat-home is tainted and must never serve public traffic.
+      nodeSelector:
+        2143.me/site: cloud
+      containers:
+        - name: redirector
+          image: zappi/redirector@sha256:672e0f04663c969c37b0e25707965f751318543d1dd878dd4bc1c2feaeb98cd1
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: REDIRECT_TARGET
+              value: "www.pathofexile.com/trade/search"
+            - name: REDIRECT_CODE
+              value: "302"
+          securityContext:
+            runAsUser: 101
+            runAsGroup: 101
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 2
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 5
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 500m
+              memory: 96Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: run
+              mountPath: /run
+            - name: cache
+              mountPath: /var/cache/nginx
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: run
+          emptyDir: {}
+        - name: cache
+          emptyDir: {}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: poe2-sale-redirector
+  namespace: john2143
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: poe2-sale-redirector
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: poe2-sale-redirector
+    spec:
+      nodeSelector:
+        2143.me/site: cloud
+      containers:
+        - name: redirector
+          image: zappi/redirector@sha256:672e0f04663c969c37b0e25707965f751318543d1dd878dd4bc1c2feaeb98cd1
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: REDIRECT_TARGET
+              value: "www.pathofexile.com/trade/search"
+            - name: REDIRECT_CODE
+              value: "302"
+          securityContext:
+            runAsUser: 101
+            runAsGroup: 101
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 2
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 5
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 500m
+              memory: 96Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: run
+              mountPath: /run
+            - name: cache
+              mountPath: /var/cache/nginx
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: run
+          emptyDir: {}
+        - name: cache
+          emptyDir: {}
