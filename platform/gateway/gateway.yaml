@@ -357,3 +357,66 @@ spec:
                 operator: In
                 values:
                   - john2143
+
+    # sunspot.pet, the Sunspot product page and firmware flasher (platform/sunspot).
+    # One listener and one secret per hostname: the Gateway shim issues one
+    # Certificate per certificateRefs secret.
+    - name: sunspot
+      protocol: HTTPS
+      port: 9443
+      hostname: sunspot.pet
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: sunspot-pet-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values:
+                  - sunspot
+
+    - name: www-sunspot
+      protocol: HTTPS
+      port: 9443
+      hostname: www.sunspot.pet
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: www-sunspot-pet-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values:
+                  - sunspot
+
+    - name: flash-sunspot
+      protocol: HTTPS
+      port: 9443
+      hostname: flash.sunspot.pet
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: flash-sunspot-pet-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values:
+                  - sunspot

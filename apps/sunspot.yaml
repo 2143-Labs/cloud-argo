@@ -1,0 +1,30 @@
+# sunspot: the sunspot.pet site (product page and firmware flasher), first
+# party, served through the platform Gateway's sunspot, www-sunspot and
+# flash-sunspot listeners.
+#
+# Same wave as whoami: it needs the Gateway (-7) and the issuer (-5).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: sunspot
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+spec:
+  project: platform
+  source:
+    repoURL: https://github.com/2143-Labs/cloud-argo.git
+    targetRevision: main
+    path: platform/sunspot
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: sunspot
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true

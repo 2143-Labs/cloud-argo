@@ -1,0 +1,52 @@
+# One route per platform Gateway listener: a route attaches only to the
+# listener whose hostname it matches. The listeners hold the certificates.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: sunspot
+  namespace: sunspot
+spec:
+  parentRefs:
+    - name: platform
+      namespace: traefik
+      sectionName: sunspot
+  hostnames:
+    - sunspot.pet
+  rules:
+    - backendRefs:
+        - name: sunspot-site
+          port: 80
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: sunspot-www
+  namespace: sunspot
+spec:
+  parentRefs:
+    - name: platform
+      namespace: traefik
+      sectionName: www-sunspot
+  hostnames:
+    - www.sunspot.pet
+  rules:
+    - backendRefs:
+        - name: sunspot-site
+          port: 80
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: sunspot-flash
+  namespace: sunspot
+spec:
+  parentRefs:
+    - name: platform
+      namespace: traefik
+      sectionName: flash-sunspot
+  hostnames:
+    - flash.sunspot.pet
+  rules:
+    - backendRefs:
+        - name: sunspot-site
+          port: 80

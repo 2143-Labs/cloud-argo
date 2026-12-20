@@ -1,0 +1,67 @@
+# The sunspot.pet site: product page at /, browser ROM flasher at /update/
+# (and at / on flash.sunspot.pet), with the collar firmware image baked in.
+# Built by 2143-Labs/sunspot .github/workflows/site.yml; the tag is that
+# workflow's run number. Roll back by pointing it at an earlier run.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sunspot-site
+  namespace: sunspot
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sunspot-site
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sunspot-site
+    spec:
+      # Cloud only: plat-home is tainted and must never serve public traffic.
+      nodeSelector:
+        2143.me/site: cloud
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: sunspot-site
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: site
+          image: ghcr.io/2143-labs/sunspot-site:2
+          ports:
+            - name: http
+              containerPort: 8080
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+      volumes:
+        - name: tmp
+          emptyDir: {}
