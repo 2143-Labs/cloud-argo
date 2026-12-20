@@ -30,7 +30,7 @@ cannot move all three voters to a new minor at once.
 |Network|Range|What uses it|
 |---|---|---|
 |`wg-plat` mesh|`10.98.1.0/24`, `fd00:98::/64`, UDP 51820|etcd, the API, the kubelet and flannel VXLAN (both address families). No cluster port listens on a public interface.|
-|`wg-home`|`10.97.0.0/24`, UDP 51821|Only pite and the two cloud voters. pite is `10.97.0.1`; `plat-bos` is `.11` and `plat-nyc` is `.12`. `plat-home` has no `wg-home` interface; the cloud Alloy scrapes it over `wg-plat`.|
+|`wg-home`|`10.97.0.0/24`, UDP 51821|pite, the home MikroTik and the two cloud voters. pite is `10.97.0.1`; `plat-bos` is `.11` and `plat-nyc` is `.12`. The MikroTik (`wg-platform`, listen port 51822) masquerades home LAN traffic to `10.98.0.1`, so home pods reach the voters and the voters reach home Typesense, Temporal and SeaweedFS. TCP 30017–30019 are open on this interface only, for `mongo-wg-proxy` (see [juush](#juush-john2143com)). `plat-home` has no `wg-home` interface; the cloud Alloy scrapes it over `wg-plat`.|
 |Pods|`10.42.0.0/16`, `fd42:42:42::/56` (one `/24` and one `/64` per node)|flannel VXLAN over `wg-plat`|
 |Services|`10.43.0.0/16`, `fd42:42:43::/112`|`kube-dns` is `10.43.0.10` and `fd42:42:43::a`|
 |Cloud tailnet|`100.64.0.0/10`, `fd7a:115c:a1e0::/48`|headscale at `net.cloud.2143.me`. The only way friends reach the API, either directly on 6443 or through capsule-proxy on 30901.|
@@ -40,6 +40,12 @@ afterwards; doing so means rebuilding the cluster.
 
 `plat-home` is behind the home NAT. It dials both cloud nodes over `wg-plat`, with a keepalive
 of 25 s, and the cloud nodes learn its endpoint from that.
+
+Do not push bulk data from home over `wg-plat` or `wg-home`. On 2026-12-20 an ~85 Mbps copy
+(`kubectl exec | tar` through the API on `plat-home`) made `plat-bos`'s provider drop every new
+UDP flow from the home WAN for ~35 min. `plat-home` went NotReady, and the home → Mongo
+split-horizon rides the same path. Copy bulk data over TCP straight to a cloud node instead
+(ssh, rate-limited). Tracked on card #902.
 
 ### What is open to the internet
 
@@ -153,7 +159,7 @@ Argo CD syncs `apps/` from the `root` Application. Waves run in order:
 |2|`cluster-issuers-dns01`, `kube-state-metrics`|
 |3|`alloy`|
 |4|`mongo` (needs the PSMDB operator from wave -2)|
-|5|`whoami`, `landing` (cloud.2143.me, CrowdSec-gated), `tenants` (ApplicationSet: one `tenant-<name>` per `tenants/*.yaml`)|
+|5|`whoami`, `landing` (cloud.2143.me, CrowdSec-gated), `john2143` (juush, below), `tenants` (ApplicationSet: one `tenant-<name>` per `tenants/*.yaml`)|
 |6|`livekit` (Fluxer voice; [voice.md](voice.md))|
 
 Capsule and capsule-proxy run on the cloud nodes. Capsule owns tenant namespaces: a tenant creates
@@ -164,6 +170,27 @@ their own namespaces. [tenancy.md](tenancy.md) has the model.
 
 Only namespaces labelled `2143.me/home-allowed=true` may tolerate the home taint. OpenBao is one: it
 runs a raft voter on every node, `plat-home` included. Everything else runs on the cloud nodes.
+
+### juush (john2143.com)
+
+Moved here from DOKS on 2026-12-20; the DOKS copy is gone (2143-k8s#30).
+
+- `platform/john2143` serves 14 hostnames through the Gateway: `2143.me`, `2143.moe`, `2143.gay`
+  and `devolved.us`, the `i.` host of each of those four, and `prod.john2143.com`,
+  `up.brick.gay`, `i.brick.gay`, `i.dsstar.us`, `i.9s.pics` and `labs.2143.me`. The apex
+  A records point at both voters. Their certificates come from `letsencrypt-http01`.
+- The app's database is the `mongo` replica set (`juush`, user `john2143`).
+- The home cluster still runs a `john2143-com` web pod and the Temporal worker. Both reach the same
+  set through split horizons:
+  - Home DNS (lan-dns and k3s `coredns-custom`) maps `mongo-rs0-{0,1,2}.wg.2143.me` to the voters'
+    `wg-home` addresses.
+  - `mongo-wg-proxy` (hostNetwork nginx on the edge nodes) forwards 30017/30018/30019 to one
+    member each.
+  - mongod answers with the `wg` horizon because of the TLS SNI.
+- The app reaches home Typesense, Temporal and SeaweedFS over `wg-home`.
+- Secrets live at `platform/john2143/*`. `platform/john2143/mongo` is a copy of
+  `platform/mongo/appuser`, because the namespace's role reads only its own subtree; rotate both
+  together (`scripts/bao-seed-platform.sh john2143-mongo`).
 
 ## Observability
 
@@ -207,6 +234,10 @@ no platform Grafana or Mimir here.
     CNPG equivalent, so it is a 3-member replica set with one member per node - the third on
     `plat-home`, which the namespace's `2143.me/home-allowed` label admits. Its members' volumes are
     local-path like everything else, and object-store backups are not wired yet (card #472).
+  - `john2143/john2143-com-files` (50 Gi, on `plat-bos`) is the juush upload cache. Every file in it
+    also exists in SeaweedFS or the DO Spaces CDN, except files that were already empty everywhere
+    before the move (audit 2026-12-20). The app's pruner keeps the disk at ≤50% and evicts only
+    uploads flagged `rustfsBackedUp`.
   - Other state should be rebuildable or backed up by the tenant.
 - Tenants get `requests.storage` and a PVC count through their quota. Tell every tenant about
   local-path when they are onboarded; their repo README states it.
@@ -234,6 +265,8 @@ no platform Grafana or Mimir here.
 |OpenBao raft|B2 `2143-labs-public-argo/openbao/`|hourly at :15, 30 days|
 |CNPG databases|ObjectStore through the Barman plugin|per cluster; no platform database exists yet|
 |Tenant PVCs|none|the tenant's responsibility|
+|MongoDB `mongo` (juush)|none yet (#98)|—|
+|Pre-cutover DOKS juush volumes|DO snapshots `doks-files-pvc-juush-cutover-20261220`, `doks-mongo-pvc-juush-cutover-20261220` (nyc1, tag `juush-cutover`)|one-off, taken 2026-12-20; the Released PVs' disks also remain until deleted|
 
 ## Capacity
 
