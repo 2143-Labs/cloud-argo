@@ -1,8 +1,10 @@
 # poe.sale / poe2.sale redirectors, moved off DOKS. zappi/redirector is nginx
-# 1.19 running as uid 101 with the redirect baked into its conf.d server block
-# on port 8080 (the image's REDIRECT_* env vars are inert but kept). Pinned by
-# digest; only /run and /var/cache/nginx need to be writable under a read-only
-# root, and /var/log/nginx/{access,error}.log are symlinks to stdout/stderr.
+# 1.19 running as uid 101; its start.sh writes /etc/nginx/conf.d/default.conf
+# (a port-8080 server block returning REDIRECT_CODE to REDIRECT_TARGET plus
+# $request_uri) on every start, so conf.d is an emptyDir (the image's own copy
+# is the only file there and is fully regenerated). Pinned by digest; conf.d,
+# /run and /var/cache/nginx are the writable paths under a read-only root, and
+# /var/log/nginx/{access,error}.log are symlinks to stdout/stderr.
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -72,12 +74,16 @@ spec:
               mountPath: /run
             - name: cache
               mountPath: /var/cache/nginx
+            - name: confd
+              mountPath: /etc/nginx/conf.d
       volumes:
         - name: tmp
           emptyDir: {}
         - name: run
           emptyDir: {}
         - name: cache
+          emptyDir: {}
+        - name: confd
           emptyDir: {}
 ---
 apiVersion: apps/v1
@@ -147,10 +153,14 @@ spec:
               mountPath: /run
             - name: cache
               mountPath: /var/cache/nginx
+            - name: confd
+              mountPath: /etc/nginx/conf.d
       volumes:
         - name: tmp
           emptyDir: {}
         - name: run
           emptyDir: {}
         - name: cache
+          emptyDir: {}
+        - name: confd
           emptyDir: {}
