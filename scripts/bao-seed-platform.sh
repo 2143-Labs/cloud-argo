@@ -11,7 +11,7 @@
 # overwrites. To (re)seed only some entries, name them:
 #   sh /tmp/bao-seed-platform.sh desec argocd headscale openbao-b2 cnpg-b2 livekit
 #   sh /tmp/bao-seed-platform.sh crowdsec
-#   sh /tmp/bao-seed-platform.sh john2143-seaweedfs john2143-oauth john2143-typesense
+#   sh /tmp/bao-seed-platform.sh john2143-seaweedfs john2143-oauth john2143-typesense john2143-mongo
 #
 # Exception: platform/cloud-dns/dnssec (property `private`, the cloud.2143.me
 # DNSSEC CSK) is NOT seeded here. The key is generated on workstation tmpfs by
@@ -96,7 +96,13 @@ seed() {
       store patch john2143/oauth DISCORD_CLIENT_SECRET "Discord client secret of john2143.com"
       ;;
     john2143-typesense) store put john2143/typesense api-key "Typesense API key" ;;
-    *) echo "error: unknown entry '$1' (desec argocd headscale openbao-b2 cnpg-b2 livekit crowdsec john2143-seaweedfs john2143-oauth john2143-typesense)" >&2; exit 1 ;;
+    john2143-mongo)
+      # Role john2143 cannot read platform/mongo/*: keep a copy of the app
+      # user's password (platform/mongo/appuser) in its own subtree.
+      bao kv get -field=password platform/mongo/appuser | bao kv put platform/john2143/mongo password=- >/dev/null
+      echo "  platform/john2143/mongo password: copied from platform/mongo/appuser"
+      ;;
+    *) echo "error: unknown entry '$1' (desec argocd headscale openbao-b2 cnpg-b2 livekit crowdsec john2143-seaweedfs john2143-oauth john2143-typesense john2143-mongo)" >&2; exit 1 ;;
   esac
 }
 
@@ -116,7 +122,7 @@ for pk in cert-manager/desec:token argocd/oidc:clientSecret headscale/oidc:clien
   john2143/seaweedfs:SEAWEEDFS_ACCESS_KEY john2143/seaweedfs:SEAWEEDFS_SECRET_KEY \
   john2143/oauth:POCKETID_CLIENT_ID john2143/oauth:POCKETID_CLIENT_SECRET \
   john2143/oauth:DISCORD_CLIENT_ID john2143/oauth:DISCORD_CLIENT_SECRET \
-  john2143/typesense:api-key; do
+  john2143/typesense:api-key john2143/mongo:password; do
   n=$(bao kv get -field="${pk#*:}" "platform/${pk%%:*}" 2>/dev/null | wc -c) || n=0
   printf '  platform/%s %s: %s\n' "${pk%%:*}" "${pk#*:}" "$( [ "$n" -gt 0 ] && echo "$n chars" || echo MISSING )"
 done
