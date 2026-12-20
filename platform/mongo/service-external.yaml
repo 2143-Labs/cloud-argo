@@ -1,0 +1,57 @@
+# One NodePort per replica-set member, for the home cluster's clients (the
+# juush Temporal worker and home john2143-com), which reach the voters'
+# wg-home addresses (10.97.0.11/.12) through the home router's wg-platform
+# tunnel. Each port matches that member's `wg` horizon in
+# perconaservermongodb.yaml (mongo-rs0-N.wg.2143.me:3001{7,8,9}).
+#
+# externalTrafficPolicy Cluster: a member may run on plat-home, which has no
+# wg-home interface, so a voter's node port must forward across the cluster.
+# The voters' wg-home firewall (dotfiles nixos/platform/wg-home.nix) opens
+# only 30017-30019 to that tunnel; nothing else reaches these ports.
+apiVersion: v1
+kind: Service
+metadata:
+  name: mongo-rs0-0-wg
+  namespace: mongo
+spec:
+  type: NodePort
+  externalTrafficPolicy: Cluster
+  selector:
+    statefulset.kubernetes.io/pod-name: mongo-rs0-0
+  ports:
+    - name: mongodb
+      port: 27017
+      targetPort: 27017
+      nodePort: 30017
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mongo-rs0-1-wg
+  namespace: mongo
+spec:
+  type: NodePort
+  externalTrafficPolicy: Cluster
+  selector:
+    statefulset.kubernetes.io/pod-name: mongo-rs0-1
+  ports:
+    - name: mongodb
+      port: 27017
+      targetPort: 27017
+      nodePort: 30018
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mongo-rs0-2-wg
+  namespace: mongo
+spec:
+  type: NodePort
+  externalTrafficPolicy: Cluster
+  selector:
+    statefulset.kubernetes.io/pod-name: mongo-rs0-2
+  ports:
+    - name: mongodb
+      port: 27017
+      targetPort: 27017
+      nodePort: 30019
