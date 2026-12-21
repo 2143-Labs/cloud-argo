@@ -23,7 +23,7 @@ spec:
   project: platform
   sources:
     - repoURL: https://github.com/2143-Labs/cert-manager-webhook-desec.git
-      targetRevision: ff6b88c38a8ac7c1b7ed547ef29f44df75d72425
+      targetRevision: 64ff8a288f7a04386ddfa917224e263589e8b74c
       path: deploy/desec-webhook
       helm:
         releaseName: desec-webhook
@@ -39,7 +39,7 @@ spec:
             repository: ghcr.io/2143-labs/cert-manager-webhook-desec
             # The commit, never `latest`: the chart and the binary are one
             # artifact and the tag must name it.
-            tag: ff6b88c38a8ac7c1b7ed547ef29f44df75d72425
+            tag: 64ff8a288f7a04386ddfa917224e263589e8b74c
           # Secret name the chart's Role grants `get` on in cert-manager; the
           # ExternalSecret in platform/desec-webhook-secrets/ creates it.
           secretsNames:
