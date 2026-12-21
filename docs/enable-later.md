@@ -193,7 +193,7 @@ error and re-queues forever, so enable them in the order below.
    ```
 
    The image is pinned to the chart commit
-   (`ghcr.io/2143-labs/cert-manager-webhook-desec:ff6b88c...`), never `latest`,
+   (`ghcr.io/2143-labs/cert-manager-webhook-desec:64ff8a2...`), never `latest`,
    so a `ImagePullBackOff` means that digest was not published, not that a tag
    moved.
 

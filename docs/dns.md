@@ -162,7 +162,9 @@ dig +dnssec @1.1.1.1 sunspot.pet SOA                # expect flags: … ad
 
 ## ACME
 
-Wildcard certificates are still issued by deSEC, not by this cluster:
+Tenant wildcard certificates (`*.<tenant>.cloud.2143.me`) are issued through
+deSEC; the cluster only publishes the challenge TXT by CNAME delegation (zones
+cloud-dns serves itself use native DNS-01, below):
 
 1. cert-manager asks for `*.<tenant>.cloud.2143.me` through
    `letsencrypt-dns01`, whose `cnameStrategy: Follow` makes it treat a CNAME at
