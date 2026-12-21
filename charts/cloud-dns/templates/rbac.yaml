@@ -1,5 +1,6 @@
-# zonegen may list Gateways in namespace traefik and nothing else. The chart
-# creates no ClusterRole: this is the whole of its authority.
+# zonegen may list Gateways and read cert-manager Challenges (for native DNS-01
+# TXT records) in namespace traefik and nothing else. The chart creates no
+# ClusterRole: this is the whole of its authority.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -11,6 +12,9 @@ rules:
   - apiGroups: ["gateway.networking.k8s.io"]
     resources: ["gateways"]
     verbs: ["get", "list", "watch"]
+  - apiGroups: ["acme.cert-manager.io"]
+    resources: ["challenges"]
+    verbs: ["get", "list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

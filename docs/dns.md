@@ -181,6 +181,30 @@ the reconciler, not for the certificate.
 The reconciler no longer writes tenant A records. It must not: the delegation
 owns those names.
 
+### Native DNS-01 (zones cloud-dns serves itself)
+
+Zones that cloud-dns serves as static zones and that set `nativeDns01: true` in
+`charts/cloud-dns/values.yaml` (today `sunspot.pet`) answer DNS-01 themselves,
+with no deSEC involved:
+
+1. A Certificate in namespace `traefik` uses `letsencrypt-dns01-native` (or the
+   staging twin), whose selector lists those zones
+   (`platform/cluster-issuers-dns01/native-issuer.yaml`).
+2. cert-manager hands the challenge to the `native-txt` solver: Application
+   `native-webhook`, APIService `v1alpha1.acme-native.2143.me`. It is a no-op
+   and runs apart from `desec-webhook` because the webhook library cannot serve
+   two solvers in one process.
+3. zonegen on both edges reads the Challenge objects in `traefik` and renders
+   `_acme-challenge.<name> 60 TXT "<key>"` into the zone; the record drops out
+   once the Challenge is final or deleted.
+4. The issuer skips cert-manager's self-check (`waitInsteadOfSelfCheck: 60s`):
+   cert-manager resolves only through 1.1.1.1/8.8.8.8
+   (`--dns01-recursive-nameservers-only`), and an early miss there would cache
+   NODATA for the zone's 300 s negative TTL.
+
+Adding a zone: set `nativeDns01: true` on it and add it to both native issuers'
+`dnsZones`. A tenant then lists the wildcard in `dns01WildcardHostnames`.
+
 ## Operating it
 
 ```bash

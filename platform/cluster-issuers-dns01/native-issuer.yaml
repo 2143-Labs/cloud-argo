@@ -1,0 +1,53 @@
+# Native DNS-01 ClusterIssuers for zones the edge cloud-dns DaemonSet serves
+# itself (charts/cloud-dns values `nativeDns01: true`; today sunspot.pet).
+#
+# The native-txt solver (apps/native-webhook.yaml, group acme-native.2143.me) is a no-op: it accepts
+# Present/CleanUp and writes nothing. zonegen reads the Challenge objects in
+# namespace traefik and renders `_acme-challenge` TXT records into the zone on
+# both edges, so no deSEC token, PowerDNS API or DNS UPDATE is involved. That
+# Role is namespaced: only Certificates in traefik (the Gateway shim's) can use
+# these issuers.
+#
+# waitInsteadOfSelfCheck replaces cert-manager's self-check, which queries
+# public resolvers early enough to cache the pre-TXT NODATA for the zone's 300s
+# negative TTL. 60s covers zonegen's 30s cycle plus the 5s reload; raise it, do
+# not shorten it, if the edges converge slower.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-dns01-native
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    email: john@john2143.com
+    privateKeySecretRef:
+      name: letsencrypt-dns01-native-account-key
+    solvers:
+      - dns01:
+          webhook:
+            groupName: acme-native.2143.me
+            solverName: native-txt
+        selector:
+          dnsZones:
+            - "sunspot.pet"
+        waitInsteadOfSelfCheck: 60s
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-staging-dns01-native
+spec:
+  acme:
+    server: https://acme-staging-v02.api.letsencrypt.org/directory
+    email: john@john2143.com
+    privateKeySecretRef:
+      name: letsencrypt-staging-dns01-native-account-key
+    solvers:
+      - dns01:
+          webhook:
+            groupName: acme-native.2143.me
+            solverName: native-txt
+        selector:
+          dnsZones:
+            - "sunspot.pet"
+        waitInsteadOfSelfCheck: 60s
