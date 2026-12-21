@@ -18,6 +18,9 @@ zones:
     kind: static
     secretPath: cloud-dns/dnssec-sunspot
     keyFile: sunspot.private
+    # Serve native DNS-01 TXT records for cert-manager Challenges solved by the
+    # native-txt webhook (ClusterIssuer letsencrypt-dns01-native).
+    nativeDns01: true
 
 # The two edges that answer. A third entry would need its own public address and
 # an entry in dnsdist.conf's NODE_NAME table.

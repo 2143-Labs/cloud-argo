@@ -14,8 +14,9 @@ mistake for syntax.
 {{/*
 Zone list views. `zones` is the source of truth: the names grow named.conf and the
 dnsdist allow-list, the suffixes are quoted for Lua, the keys map zone to the
-filename of its CSK inside the dnssec Secret, and the last two select the
-Gateway-derived zone and the static ones for zonegen.py.
+filename of its CSK inside the dnssec Secret, and the last three select the
+Gateway-derived zone, the static ones, and those that serve native DNS-01 TXT
+records (`nativeDns01: true`) for zonegen.py.
 */}}
 {{- define "cloud-dns.zoneNames" -}}
 {{- range $i, $z := .Values.zones }}{{ if $i }} {{ end }}{{ $z.name }}{{ end -}}
@@ -37,4 +38,10 @@ Gateway-derived zone and the static ones for zonegen.py.
 {{- $static := list -}}
 {{- range .Values.zones }}{{ if eq .kind "static" }}{{ $static = append $static .name }}{{ end }}{{ end -}}
 {{- join "," $static -}}
+{{- end -}}
+
+{{- define "cloud-dns.challengeZones" -}}
+{{- $zones := list -}}
+{{- range .Values.zones }}{{ if .nativeDns01 }}{{ $zones = append $zones .name }}{{ end }}{{ end -}}
+{{- join "," $zones -}}
 {{- end -}}
