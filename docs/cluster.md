@@ -76,13 +76,16 @@ on the home LAN; the headscale ACL then decides which tailnet users reach it.
 3. Routing is Gateway API only:
    - The Gateway `platform` carries the `:80` listener (ACME HTTP-01 and the HTTPS redirect) and
      the platform hostnames.
-   - Each tenant has a Gateway `t-<tenant>`.
+   - Each tenant has a Gateway `t-<tenant>`; a tenant with `dns01WildcardHostnames`
+     has a third Gateway `t-<tenant>-dns01` for those wildcard listeners.
    - `argocd`, `openbao` and `headscale` have their own Gateways.
 
    All of them live in the `traefik` namespace.
 4. cert-manager issues every certificate from Let's Encrypt:
    - `letsencrypt-http01` for single hostnames;
-   - `letsencrypt-dns01` (deSEC webhook) for wildcards.
+   - `letsencrypt-dns01` (deSEC webhook) for wildcards under `*.<tenant>.cloud.2143.me`;
+   - `letsencrypt-dns01-native` (no-op `native-txt` solver, Application `native-webhook`)
+     for wildcards in zones cloud-dns serves itself (today `sunspot.pet`).
 
    The gateway-shim creates the Certificate for every listener.
 5. Those platform hostnames get one HTTPS listener each on the `platform` Gateway: `whoami`
@@ -107,6 +110,8 @@ on the home LAN; the headscale ACL then decides which tailnet users reach it.
   the records carry TTL 30.
 - A tenant with `wildcardTLS` gets `*.<tenant>.cloud` and `_acme-challenge.<tenant>.cloud` from that
   generator ([tenancy.md](tenancy.md) explains why).
+- Static zones (`sunspot.pet` today, `nativeDns01: true`) are served by the same cloud-dns
+  DaemonSet and answer DNS-01 themselves, with no deSEC; [dns.md](dns.md) is the runbook.
 - `kube.cloud.2143.me` has no record of its own, so in public DNS the wildcard answers it with the
   edges; that is what lets capsule-proxy's Let's Encrypt certificate pass HTTP-01. headscale's
   `extra_records` serve it to tailnet clients as `100.64.0.1`. MagicDNS answers only the first record, so it does not fail over by
@@ -155,7 +160,7 @@ Argo CD syncs `apps/` from the `root` Application. Waves run in order:
 |-3|`external-secrets`|
 |-2, -1|`cnpg`, `cnpg-barman-plugin`, `psmdb-operator`|
 |0|`argocd-sso`, `openbao-route`|
-|1|`desec-webhook`, `headscale`, `openbao-snapshots`, `observability`, `crowdsec` (LAPI, AppSec, agent)|
+|1|`desec-webhook`, `native-webhook`, `headscale`, `openbao-snapshots`, `observability`, `crowdsec` (LAPI, AppSec, agent)|
 |2|`cluster-issuers-dns01`, `kube-state-metrics`|
 |3|`alloy`|
 |4|`mongo` (needs the PSMDB operator from wave -2)|
