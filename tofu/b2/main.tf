@@ -21,6 +21,8 @@ locals {
     mongo   = { key_name = "platform-mongo-pbm", name_prefix = "mongo", path = "mongo/b2" }
     openbao = { key_name = "platform-openbao-snapshots", name_prefix = "openbao/", path = "openbao/b2-snapshots" }
     cnpg    = { key_name = "platform-cnpg-barman", name_prefix = "cnpg/platform/", path = "cnpg-system/b2" }
+    # k3s etcd snapshots (--etcd-s3-folder=etcd). k3s reads it from agenix platform-etcd-s3.env.age, not ESO: the snapshot key must work while the cluster is down.
+    etcd = { key_name = "platform-k3s-etcd", name_prefix = "etcd/", path = "kube-system/b2-etcd" }
   }
 }
 
