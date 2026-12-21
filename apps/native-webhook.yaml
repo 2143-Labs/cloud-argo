@@ -23,7 +23,7 @@ spec:
   project: platform
   source:
     repoURL: https://github.com/2143-Labs/cert-manager-webhook-desec.git
-    targetRevision: 9365056e352b9704090cafef42184ead63d61916
+    targetRevision: 64ff8a288f7a04386ddfa917224e263589e8b74c
     path: deploy/desec-webhook
     helm:
       releaseName: native-webhook
@@ -37,7 +37,7 @@ spec:
         replicaCount: 1
         image:
           repository: ghcr.io/2143-labs/cert-manager-webhook-desec
-          tag: 9365056e352b9704090cafef42184ead63d61916
+          tag: 64ff8a288f7a04386ddfa917224e263589e8b74c
         nodeSelector:
           2143.me/site: cloud
   destination:
