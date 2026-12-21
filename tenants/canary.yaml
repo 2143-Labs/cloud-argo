@@ -5,6 +5,8 @@
 tenant: canary
 oidcGroup: tenant-canary
 repos:
+  - https://git.2143.me/2143-Labs/cloud-argo.git
+  # The live canary-echo Application still reads the GitHub mirror.
   - https://github.com/2143-Labs/cloud-argo.git
 maxNamespaces: 5
 quota:

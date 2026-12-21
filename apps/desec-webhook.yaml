@@ -48,7 +48,7 @@ spec:
           # home LAN.
           nodeSelector:
             2143.me/site: cloud
-    - repoURL: https://github.com/2143-Labs/cloud-argo.git
+    - repoURL: https://git.2143.me/2143-Labs/cloud-argo.git
       targetRevision: main
       path: platform/desec-webhook-secrets
   destination:

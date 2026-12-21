@@ -28,10 +28,10 @@ spec:
         skipTests: true
         valueFiles:
           - $values/platform/openbao/values.yaml
-    - repoURL: https://github.com/2143-Labs/cloud-argo.git
+    - repoURL: https://git.2143.me/2143-Labs/cloud-argo.git
       targetRevision: main
       ref: values
-    - repoURL: https://github.com/2143-Labs/cloud-argo.git
+    - repoURL: https://git.2143.me/2143-Labs/cloud-argo.git
       targetRevision: main
       path: platform/openbao/namespace
   destination:

@@ -20,7 +20,7 @@ metadata:
 spec:
   project: platform
   source:
-    repoURL: https://github.com/2143-Labs/cloud-argo.git
+    repoURL: https://git.2143.me/2143-Labs/cloud-argo.git
     targetRevision: main
     path: bootstrap/argocd
   destination:

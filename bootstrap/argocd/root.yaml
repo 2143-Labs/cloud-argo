@@ -18,7 +18,7 @@ metadata:
 spec:
   project: platform
   source:
-    repoURL: https://github.com/2143-Labs/cloud-argo.git
+    repoURL: https://git.2143.me/2143-Labs/cloud-argo.git
     targetRevision: main
     # Only the top level of apps/ (directory recursion is off by default;
     # spelling out `recurse: false` makes Argo report the object as drifted,

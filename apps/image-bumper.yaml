@@ -10,7 +10,7 @@ metadata:
 spec:
   project: platform
   source:
-    repoURL: https://github.com/2143-Labs/cloud-argo.git
+    repoURL: https://git.2143.me/2143-Labs/cloud-argo.git
     targetRevision: main
     # kustomize only because the script is a configMapGenerator source: the
     # ConfigMap is built from platform/image-bumper/bump.sh, so the code that

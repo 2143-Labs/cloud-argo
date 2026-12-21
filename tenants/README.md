@@ -53,7 +53,7 @@ everything out; for a real friend, run `scripts/new-tenant.sh` instead.
 tenant: canary
 oidcGroup: tenant-canary
 repos:
-  - https://github.com/2143-Labs/cloud-argo.git
+  - https://git.2143.me/2143-Labs/cloud-argo.git
 maxNamespaces: 5
 quota:
   cpu: "2"
