@@ -61,6 +61,17 @@ true, so refuse it rather than silently ignoring it.
 {{- fail (printf "tenant: hostname %q is under 2143.me but not under %s.%s; platform names (argo, bao, net, whoami, ...) and other tenants' names are reserved" . $.Values.tenant $.Values.domain) -}}
 {{- end -}}
 {{- end -}}
+{{- range .Values.dns01WildcardHostnames -}}
+{{- if not (regexMatch "^[*][.][a-z0-9]([a-z0-9-]*[a-z0-9])?([.][a-z0-9]([a-z0-9-]*[a-z0-9])?)+$" .) -}}
+{{- fail (printf "tenant: dns01WildcardHostnames entry %q must be a lowercase wildcard DNS name like *.example.com" .) -}}
+{{- end -}}
+{{- if or (eq (trimPrefix "*." .) "2143.me") (hasSuffix ".2143.me" (trimPrefix "*." .)) -}}
+{{- fail (printf "tenant: dns01WildcardHostnames entry %q is under 2143.me; wildcardTLS owns *.<tenant>.<domain>" .) -}}
+{{- end -}}
+{{- end -}}
+{{- if ne (len (uniq .Values.dns01WildcardHostnames)) (len .Values.dns01WildcardHostnames) -}}
+{{- fail "tenant: dns01WildcardHostnames entries must be unique" -}}
+{{- end -}}
 {{- if and .Values.scaleToZero.hostnames (not (and .Values.scaleToZero.enabled .Values.wildcardTLS)) -}}
 {{- fail "tenant: scaleToZero.hostnames needs scaleToZero.enabled and wildcardTLS" -}}
 {{- end -}}
@@ -155,6 +166,40 @@ app.kubernetes.io/part-of: 2143-platform
       - group: ""
         kind: Secret
         name: {{ printf "%s-tls" $slug | quote }}
+  allowedRoutes:
+    namespaces:
+      from: Selector
+      selector:
+        matchLabels:
+          2143.me/tenant: {{ $.Values.tenant | quote }}
+{{- end }}
+{{- end -}}
+
+{{- /* Gateway for dns01WildcardHostnames (native DNS-01 issuer). */ -}}
+{{- define "tenant.dns01GatewayName" -}}
+{{- printf "t-%s-dns01" .Values.tenant -}}
+{{- end -}}
+
+{{- /* HTTPS listeners for .Values.dns01WildcardHostnames, one per wildcard, own
+   DNS-01 Secret each. The t-<tenant>-dns01- prefix keeps the Secret apart from
+   the hostListeners' <slug>-tls Secrets for the same base name. */ -}}
+{{- define "tenant.dns01WildcardListeners" -}}
+{{- range $h := .Values.dns01WildcardHostnames }}
+{{- $base := trimPrefix "*." $h -}}
+{{- $slug := include "tenant.hostSlug" $base -}}
+{{- if gt (len $slug) 45 }}
+{{- fail (printf "tenant: dns01WildcardHostnames entry %q is too long for a listener name; shorten it" $h) }}
+{{- end }}
+- name: {{ printf "dns01-%s" $slug | quote }}
+  hostname: {{ $h | quote }}
+  port: {{ $.Values.edge.httpsPort }}
+  protocol: HTTPS
+  tls:
+    mode: Terminate
+    certificateRefs:
+      - group: ""
+        kind: Secret
+        name: {{ printf "t-%s-dns01-%s-tls" $.Values.tenant $slug | quote }}
   allowedRoutes:
     namespaces:
       from: Selector

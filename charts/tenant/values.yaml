@@ -105,6 +105,12 @@ bandwidth: ""
 # issuer is DNS-01.
 hostnames: []
 
+# Wildcard custom hostnames whose zone is served by cloud-dns on both edges.
+# Each entry must be a lowercase wildcard like "*.example.com"; each gets its
+# own DNS-01 Gateway listener and certificate from edge.nativeDns01Issuer.
+# The wildcard base cannot be under 2143.me (wildcardTLS owns *.<tenant>.<domain>).
+dns01WildcardHostnames: []
+
 # Serve *.<tenant>.<domain>. A wildcard certificate needs DNS-01 and two deSEC
 # changes per tenant (the *.<tenant>.cloud A record and a TXT policy for
 # _acme-challenge.<tenant>.cloud on the cert-manager token); the home
@@ -218,6 +224,9 @@ edge:
   # DNS-01 issuer needs the deSEC token and is only used for wildcards.
   http01Issuer: letsencrypt-http01
   dns01Issuer: letsencrypt-dns01
+  # DNS-01 issuer for dns01WildcardHostnames; selector-scoped to zones served
+  # by cloud-dns (currently sunspot.pet).
+  nativeDns01Issuer: letsencrypt-dns01-native
 
 # Also in charts/tenant/platform-values.yaml, which wins - edit both
 # OpenBao namespace and path the tenant's SecretStores read.

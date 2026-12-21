@@ -95,6 +95,7 @@ edge:
   # DNS-01 issuer needs the deSEC token and is only used for wildcards.
   http01Issuer: letsencrypt-http01
   dns01Issuer: letsencrypt-dns01
+  nativeDns01Issuer: letsencrypt-dns01-native
 argo:
   # Argo CD control-plane namespace and the AppProject generated Applications
   # use (the tenants ApplicationSet is project platform).

@@ -1,7 +1,8 @@
 # A route in a tenant namespace may attach only to that tenant's own Gateways:
-# t-<tenant> and, for reviewed custom domains, t-<tenant>-hosts (both in
-# namespace traefik; charts/tenant/templates/gateway.yaml, names from
-# tenant.gatewayName / tenant.hostsGatewayName).
+# t-<tenant>, for reviewed custom domains t-<tenant>-hosts, and for native
+# DNS-01 wildcards t-<tenant>-dns01 (all in namespace traefik;
+# charts/tenant/templates/gateway.yaml, names from tenant.gatewayName /
+# tenant.hostsGatewayName / tenant.dns01GatewayName).
 #
 # This is the second lock. The first is Gateway API itself: every listener in
 # namespace traefik admits routes from named namespaces only (allowedRoutes),
@@ -15,7 +16,8 @@
 #
 # t-<tenant>-hosts is the HTTP-01 Gateway that serves a wildcard tenant's
 # reviewed custom domains (t-hamfie-argo/scale-to-zero-hosts is a live example),
-# so it must be admitted here or that sync would be refused.
+# so it must be admitted here or that sync would be refused. t-<tenant>-dns01
+# serves a tenant's dns01WildcardHostnames (*.sunspot.pet) the same way.
 #
 # Hostnames are not checked here: the Gateway's listeners already bound them
 # (a tenant file may list reviewed hostnames outside the wildcard, which this
@@ -44,7 +46,7 @@ spec:
     - name: gateway
       expression: "'t-' + namespaceObject.metadata.labels['2143.me/tenant']"
     - name: allowed
-      expression: "[variables.gateway, variables.gateway + '-hosts']"
+      expression: "[variables.gateway, variables.gateway + '-hosts', variables.gateway + '-dns01']"
   validations:
     - expression: >-
         object.spec.?parentRefs.orValue([]).all(p,
@@ -54,8 +56,9 @@ spec:
         p.?namespace.orValue('') == 'traefik')
       messageExpression: >-
         'routes in this namespace may only attach to Gateway ' + variables.gateway +
-        ' or ' + variables.gateway + '-hosts in namespace traefik (parentRefs: name ' +
-        variables.gateway + ' or ' + variables.gateway + '-hosts, namespace traefik)'
+        ', ' + variables.gateway + '-hosts or ' + variables.gateway +
+        '-dns01 in namespace traefik (parentRefs: name ' + variables.gateway + ', ' +
+        variables.gateway + '-hosts or ' + variables.gateway + '-dns01, namespace traefik)'
       reason: Forbidden
 ---
 apiVersion: admissionregistration.k8s.io/v1

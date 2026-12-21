@@ -11,3 +11,6 @@ registry: {enabled: true, node: plat-nyc, size: 5Gi}
 # Always-on Deployment, not scale-to-zero: the routes are the tenant's own
 # HTTPRoute (tenant-sunspot deploy/site/httproute.yaml).
 hostnames: [sunspot.pet, www.sunspot.pet, flash.sunspot.pet]
+# *.sunspot.pet is a static cloud-dns zone (apex and * at both edges); the
+# wildcard certificate comes from the native DNS-01 issuer.
+dns01WildcardHostnames: ["*.sunspot.pet"]
