@@ -10,6 +10,12 @@ deSEC token can still write.
 Static zones (`STATIC_ZONES`) are the same health-checked apex and wildcard
 without the tenant logic, for names delegated straight to this server.
 
+Zones in `CHALLENGE_ZONES` also carry native DNS-01 answers: every active
+cert-manager Challenge in namespace traefik solved by the no-op `native-txt`
+webhook (group acme-native.2143.me, Application native-webhook) becomes a
+short-TTL `_acme-challenge` TXT record here, and drops out once the Challenge
+reaches a final state or is deleted.
+
 Deterministic on purpose: each zone's serial is a CRC32 of its rendered body, so
 both edges produce byte-identical files and a resolver never sees two serials
 for the same content.
@@ -19,6 +25,7 @@ Stdlib only (the image is python:alpine with no site-packages).
 
 import json
 import os
+import re
 import ssl
 import sys
 import time
@@ -34,6 +41,20 @@ STATIC_ZONES = [
     for z in os.environ.get("STATIC_ZONES", "").split(",")
     if z.strip()
 ]
+CHALLENGE_ZONES = [
+    z.strip().rstrip(".")
+    for z in os.environ.get("CHALLENGE_ZONES", "").split(",")
+    if z.strip()
+]
+CHALLENGES = "/apis/acme.cert-manager.io/v1/namespaces/traefik/challenges"
+CHALLENGE_GROUP = "acme-native.2143.me"
+CHALLENGE_SOLVER = "native-txt"
+CHALLENGE_TTL = 60
+FINAL_CHALLENGE_STATES = {"valid", "invalid", "expired", "errored"}
+DNS_NAME_RE = re.compile(
+    r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$"
+)
+CHALLENGE_KEY_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
 
 API = "https://kubernetes.default.svc"
 GATEWAYS = (
@@ -99,6 +120,67 @@ def wildcard_tenants():
     return sorted(found)
 
 
+def dns01_challenges():
+    """Active native-txt DNS-01 Challenges as {zone: [(owner, key), ...]}, or None on API failure.
+
+    Owners are relative to their zone (the zone files set $ORIGIN), so the apex
+    challenge is plain `_acme-challenge`.
+    """
+    if not CHALLENGE_ZONES:
+        return {}
+    try:
+        body = _get(CHALLENGES)
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        log(f"challenge read failed ({exc})")
+        return None
+    records = {}
+    for ch in body.get("items", []):
+        meta = ch.get("metadata") or {}
+        if meta.get("deletionTimestamp"):
+            continue
+        spec = ch.get("spec") or {}
+        if spec.get("type") != "DNS-01":
+            continue
+        solver = ((spec.get("solver") or {}).get("dns01") or {}).get("webhook") or {}
+        if solver.get("groupName") != CHALLENGE_GROUP or solver.get("solverName") != CHALLENGE_SOLVER:
+            continue
+        state = (ch.get("status") or {}).get("state") or ""
+        if state in FINAL_CHALLENGE_STATES:
+            continue
+        dns_name = spec.get("dnsName")
+        key = spec.get("key")
+        if not isinstance(dns_name, str) or not DNS_NAME_RE.fullmatch(dns_name):
+            continue
+        if not isinstance(key, str) or not CHALLENGE_KEY_RE.fullmatch(key):
+            continue
+        if len("_acme-challenge." + dns_name) > 253:
+            continue
+        matches = [z for z in CHALLENGE_ZONES if dns_name == z or dns_name.endswith("." + z)]
+        if not matches:
+            continue
+        zone = max(matches, key=len)
+        owner = "_acme-challenge"
+        if dns_name != zone:
+            owner += "." + dns_name[: -len(zone) - 1]
+        records.setdefault(zone, set()).add((owner, key))
+    return {zone: sorted(pairs) for zone, pairs in records.items()}
+
+
+def challenge_lines(zone, existing_lines, challenge_records):
+    taken = {
+        line.split()[0]
+        for line in existing_lines
+        if line and line[0] not in "$@*"
+    }
+    out = []
+    for owner, key in challenge_records:
+        if owner in taken:
+            log(f"{zone}: skipping challenge TXT for {owner}: owner already present")
+            continue
+        out.append(f'{owner} {CHALLENGE_TTL} TXT "{key}"')
+    return out
+
+
 def health_expr():
     addrs = ", ".join(f"'{a}'" for a in ADDRESSES)
     return (
@@ -119,7 +201,7 @@ def base_lines(zone, serial):
     ]
 
 
-def tenant_body(serial, tenants):
+def tenant_body(serial, tenants, challenge_records=()):
     expr = health_expr()
     out = base_lines(TENANT_ZONE, serial)
     for t in tenants:
@@ -128,21 +210,24 @@ def tenant_body(serial, tenants):
         )
         out.append(f'*.{t} 30 LUA A "{expr}"')
         out.append(f'{t} 30 LUA A "{expr}"')
+    out.extend(challenge_lines(TENANT_ZONE, out, challenge_records))
     return "\n".join(out) + "\n"
 
 
-def static_body(zone, serial):
-    return "\n".join(base_lines(zone, serial)) + "\n"
+def static_body(zone, serial, challenge_records=()):
+    out = base_lines(zone, serial)
+    out.extend(challenge_lines(zone, out, challenge_records))
+    return "\n".join(out) + "\n"
 
 
-def render_tenant(tenants):
-    serial = zlib.crc32(tenant_body(0, tenants).encode()) & 0xFFFFFFFF or 1
-    return tenant_body(serial, tenants)
+def render_tenant(tenants, challenge_records=()):
+    serial = zlib.crc32(tenant_body(0, tenants, challenge_records).encode()) & 0xFFFFFFFF or 1
+    return tenant_body(serial, tenants, challenge_records)
 
 
-def render_static(zone):
-    serial = zlib.crc32(static_body(zone, 0).encode()) & 0xFFFFFFFF or 1
-    return static_body(zone, serial)
+def render_static(zone, challenge_records=()):
+    serial = zlib.crc32(static_body(zone, 0, challenge_records).encode()) & 0xFFFFFFFF or 1
+    return static_body(zone, serial, challenge_records)
 
 
 def existing_tenants():
@@ -151,7 +236,12 @@ def existing_tenants():
             text = fh.read()
     except OSError:
         return None
-    return sum(1 for line in text.splitlines() if line.startswith("_acme-challenge."))
+    # Count tenant CNAMEs only: native DNS-01 TXT lines come and go per Challenge.
+    return sum(
+        1
+        for line in text.splitlines()
+        if line.startswith("_acme-challenge.") and " CNAME " in line
+    )
 
 
 def sane_tenant(text, tenants):
@@ -194,8 +284,18 @@ def serial_of(text):
 
 def cycle(once=False):
     zones = [(TENANT_ZONE, "tenants")] + [(z, "static") for z in STATIC_ZONES]
+    challenge_data = dns01_challenges()
     for zone, kind in zones:
         tenants = []
+        challenge_records = []
+        if zone in CHALLENGE_ZONES:
+            if challenge_data is None:
+                # Same rule as the Gateway read: an API blip keeps what we serve.
+                if os.path.exists(zone_file(zone)):
+                    log(f"{zone}: keeping existing zone file")
+                    continue
+            else:
+                challenge_records = challenge_data.get(zone, [])
         if kind == "tenants":
             tenants = wildcard_tenants()
             if tenants is None:
@@ -213,11 +313,11 @@ def cycle(once=False):
                 if new < start - 1:
                     log(f"refusing shrink {start}->{new}")
                     return 1 if once else None
-            text = render_tenant(tenants)
+            text = render_tenant(tenants, challenge_records)
             if not sane_tenant(text, tenants):
                 return 1 if once else None
         else:
-            text = render_static(zone)
+            text = render_static(zone, challenge_records)
             if not sane_static(text, zone):
                 return 1 if once else None
 

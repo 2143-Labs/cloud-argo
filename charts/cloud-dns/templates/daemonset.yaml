@@ -83,6 +83,8 @@ spec:
               value: {{ include "cloud-dns.tenantZone" . | quote }}
             - name: STATIC_ZONES
               value: {{ include "cloud-dns.staticZones" . | quote }}
+            - name: CHALLENGE_ZONES
+              value: {{ include "cloud-dns.challengeZones" . | quote }}
           securityContext:
             runAsUser: 953
             runAsGroup: 953
@@ -254,6 +256,8 @@ spec:
               value: {{ include "cloud-dns.tenantZone" . | quote }}
             - name: STATIC_ZONES
               value: {{ include "cloud-dns.staticZones" . | quote }}
+            - name: CHALLENGE_ZONES
+              value: {{ include "cloud-dns.challengeZones" . | quote }}
           securityContext:
             runAsUser: 953
             runAsGroup: 953

@@ -1,0 +1,59 @@
+# The native DNS-01 solver (native-txt) as its own release of the deSEC webhook
+# chart, under its own API group. The solver is a no-op: charts/cloud-dns
+# zonegen renders the challenge TXT from the Challenge objects (ClusterIssuers
+# in platform/cluster-issuers-dns01/native-issuer.yaml, wave 2).
+#
+# It runs apart from desec-webhook because cert-manager's webhook library
+# cannot serve two solvers from one process (duplicate OpenAPI operation IDs,
+# cert-manager/cert-manager#7656); apart, a fault here cannot stop deSEC
+# renewals. Same fork and pinning rule as apps/desec-webhook.yaml: chart
+# revision and image tag are the same commit.
+#
+# No Secret: secretsNames is empty, so the chart renders no secret-reader Role.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: native-webhook
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  project: platform
+  source:
+    repoURL: https://github.com/2143-Labs/cert-manager-webhook-desec.git
+    targetRevision: 9365056e352b9704090cafef42184ead63d61916
+    path: deploy/desec-webhook
+    helm:
+      releaseName: native-webhook
+      valuesObject:
+        fullnameOverride: native-webhook
+        # Must match groupName in letsencrypt(-staging)-dns01-native and
+        # CHALLENGE_GROUP in charts/cloud-dns/files/zonegen.py.
+        groupName: acme-native.2143.me
+        solver: native-txt
+        secretsNames: []
+        replicaCount: 1
+        image:
+          repository: ghcr.io/2143-labs/cert-manager-webhook-desec
+          tag: 9365056e352b9704090cafef42184ead63d61916
+        nodeSelector:
+          2143.me/site: cloud
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: cert-manager
+  ignoreDifferences:
+    # cainjector writes the APIService caBundle (see apps/desec-webhook.yaml).
+    - group: apiregistration.k8s.io
+      kind: APIService
+      jqPathExpressions:
+        - .spec.caBundle
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+      - RespectIgnoreDifferences=true
