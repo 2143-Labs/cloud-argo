@@ -12,6 +12,7 @@ metadata:
 spec:
   description: Platform components of the 2143 cloud cluster (cloud-argo repo)
   sourceRepos:
+    - https://git.2143.me/2143-Labs/cloud-argo.git
     - https://github.com/2143-Labs/cloud-argo.git
     # Gateway API CRDs are applied from the upstream tag, not vendored.
     - https://github.com/kubernetes-sigs/gateway-api.git
