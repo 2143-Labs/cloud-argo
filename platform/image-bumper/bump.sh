@@ -230,6 +230,13 @@ bump_tenant() {
     local repo=$1 dir manifest image_repo owner sha sha7 attempt pushed branch subject committed
     dir=$WORK/${repo#*/}
     rm -rf "$dir"
+    # git_url embeds the global TOKEN, so select this repository owner's
+    # installation before cloning: an earlier tenant's image owner may have
+    # left TOKEN pointing at another installation.
+    if ! token_for_owner "${repo%%/*}"; then
+        fail "$repo: no token for owner ${repo%%/*}"
+        return 1
+    fi
     if ! err=$(git clone -q --depth=1 --branch main "$(git_url "$repo")" "$dir" 2>&1 >/dev/null); then
         fail "$repo: clone failed: $err"
         return 1
@@ -271,6 +278,7 @@ bump_tenant() {
         # The token is scoped to the repository's owner, so it has to be the
         # one the manifest lives under; the image may belong to someone else.
         token_for_owner "${repo%%/*}" || continue
+        git -C "$dir" remote set-url origin "$(git_url "$repo")"
         # One branch per image and tag: a retry after a failed merge finds the
         # same content, so the re-push is a no-op and pr_number returns the pull
         # request the earlier attempt left open.
