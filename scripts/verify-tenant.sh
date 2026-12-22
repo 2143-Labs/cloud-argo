@@ -821,18 +821,21 @@ else
   }
 
   # kube-router programs a new pod's policy chains a few seconds after the pod
-  # starts, and the namespace here is brand new. Give it up to 30 s and report
-  # how long it took; still open after that is a failure.
+  # starts, and the namespace here is brand new. Wait up to 30 s for a target
+  # that must stay blocked (a node's kubelet) before any check below, so the
+  # negative checks are not run against an unpolicied pod.
   waited=0
-  while connected 10.43.0.1 443 && [ "$waited" -lt 30 ]; do
+  while connected 10.98.1.11 10250 && [ "$waited" -lt 30 ]; do
     sleep 3; waited=$((waited + 3))
   done
+
+  # The API server is reachable by design since #125: baseline.yaml allows
+  # egress to 10.98.1.0/24:6443, the DNAT target of 10.43.0.1:443, because
+  # CloudNativePG's instance manager reads its own Cluster through it.
   if connected 10.43.0.1 443; then
-    bad "tenant pod can reach the API server (10.43.0.1:443) after ${waited}s"
-  elif [ "$waited" -gt 0 ]; then
-    ok "tenant pod cannot reach the API server (10.43.0.1:443); policy enforced after about ${waited}s"
+    ok "tenant pod can reach the API server (10.43.0.1:443), allowed on 6443 for CloudNativePG"
   else
-    ok "tenant pod cannot reach the API server (10.43.0.1:443)"
+    bad "tenant pod cannot reach the API server (10.43.0.1:443); CloudNativePG needs it (baseline.yaml)"
   fi
 
   if connected 10.98.1.11 10250; then
