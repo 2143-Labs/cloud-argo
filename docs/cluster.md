@@ -76,8 +76,8 @@ on the home LAN; the headscale ACL then decides which tailnet users reach it.
 3. Routing is Gateway API only:
    - The Gateway `platform` carries the `:80` listener (ACME HTTP-01 and the HTTPS redirect) and
      the platform hostnames.
-   - Each tenant has a Gateway `t-<tenant>`; a tenant with `dns01WildcardHostnames`
-     has a third Gateway `t-<tenant>-dns01` for those wildcard listeners.
+   - Each tenant has a Gateway `t-<tenant>`; a tenant with `dns01Hostnames`
+     has a third Gateway `t-<tenant>-dns01` for those names' listeners (wildcard or concrete).
    - `argocd`, `openbao` and `headscale` have their own Gateways.
 
    All of them live in the `traefik` namespace.
@@ -85,7 +85,7 @@ on the home LAN; the headscale ACL then decides which tailnet users reach it.
    - `letsencrypt-http01` for single hostnames;
    - `letsencrypt-dns01` (deSEC webhook) for wildcards under `*.<tenant>.cloud.2143.me`;
    - `letsencrypt-dns01-native` (no-op `native-txt` solver, Application `native-webhook`)
-     for wildcards in zones cloud-dns serves itself (today `sunspot.pet`).
+     for names (wildcard or concrete) in zones cloud-dns serves itself (today `sunspot.pet`).
 
    The gateway-shim creates the Certificate for every listener.
 5. Those platform hostnames get one HTTPS listener each on the `platform` Gateway: `whoami`

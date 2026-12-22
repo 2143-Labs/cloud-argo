@@ -205,7 +205,7 @@ with no deSEC involved:
    NODATA for the zone's 300 s negative TTL.
 
 Adding a zone: set `nativeDns01: true` on it and add it to both native issuers'
-`dnsZones`. A tenant then lists the wildcard in `dns01WildcardHostnames`.
+`dnsZones`. A tenant then lists its names (wildcard or concrete) in `dns01Hostnames`.
 
 ## Operating it
 

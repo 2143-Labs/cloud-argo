@@ -78,11 +78,11 @@ spec:
   listeners:
     {{- include "tenant.hostListeners" . | trim | nindent 4 }}
 {{- end }}
-{{- /* dns01WildcardHostnames: wildcards in zones the platform's cloud-dns serves
+{{- /* dns01Hostnames: names in zones the platform's cloud-dns serves
    itself (not deSEC), so neither issuer above can validate them. Their own
    Gateway carries the native DNS-01 issuer; zonegen publishes the challenge
    TXT from the Challenge objects. */}}
-{{- if .Values.dns01WildcardHostnames }}
+{{- if .Values.dns01Hostnames }}
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
@@ -96,5 +96,5 @@ metadata:
 spec:
   gatewayClassName: {{ .Values.edge.gatewayClass | quote }}
   listeners:
-    {{- include "tenant.dns01WildcardListeners" . | trim | nindent 4 }}
+    {{- include "tenant.dns01Listeners" . | trim | nindent 4 }}
 {{- end }}

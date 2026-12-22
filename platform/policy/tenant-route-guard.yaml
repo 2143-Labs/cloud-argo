@@ -17,7 +17,7 @@
 # t-<tenant>-hosts is the HTTP-01 Gateway that serves a wildcard tenant's
 # reviewed custom domains (t-hamfie-argo/scale-to-zero-hosts is a live example),
 # so it must be admitted here or that sync would be refused. t-<tenant>-dns01
-# serves a tenant's dns01WildcardHostnames (*.sunspot.pet) the same way.
+# serves a tenant's dns01Hostnames (sunspot.pet, *.sunspot.pet) the same way.
 #
 # Hostnames are not checked here: the Gateway's listeners already bound them
 # (a tenant file may list reviewed hostnames outside the wildcard, which this

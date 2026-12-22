@@ -105,11 +105,12 @@ bandwidth: ""
 # issuer is DNS-01.
 hostnames: []
 
-# Wildcard custom hostnames whose zone is served by cloud-dns on both edges.
-# Each entry must be a lowercase wildcard like "*.example.com"; each gets its
-# own DNS-01 Gateway listener and certificate from edge.nativeDns01Issuer.
-# The wildcard base cannot be under 2143.me (wildcardTLS owns *.<tenant>.<domain>).
-dns01WildcardHostnames: []
+# Custom names, wildcard ("*.example.com") or concrete ("example.com"), in a
+# zone served by cloud-dns on both edges with nativeDns01: true. Each name gets
+# its own listener and certificate on t-<tenant>-dns01 from
+# edge.nativeDns01Issuer. None may be under 2143.me (wildcardTLS owns
+# *.<tenant>.<domain>).
+dns01Hostnames: []
 
 # Serve *.<tenant>.<domain>. A wildcard certificate needs DNS-01 and two deSEC
 # changes per tenant (the *.<tenant>.cloud A record and a TXT policy for
@@ -224,7 +225,7 @@ edge:
   # DNS-01 issuer needs the deSEC token and is only used for wildcards.
   http01Issuer: letsencrypt-http01
   dns01Issuer: letsencrypt-dns01
-  # DNS-01 issuer for dns01WildcardHostnames; selector-scoped to zones served
+  # DNS-01 issuer for dns01Hostnames; selector-scoped to zones served
   # by cloud-dns (currently sunspot.pet).
   nativeDns01Issuer: letsencrypt-dns01-native
 
