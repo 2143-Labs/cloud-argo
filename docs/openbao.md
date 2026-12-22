@@ -112,6 +112,7 @@ to `platform/<ns>/b2` (or `b2-*`) with the keys `AWS_ACCESS_KEY_ID` and
 | `mongo` (PBM) | `mongo` | `platform/mongo/b2` |
 | `openbao` (raft snapshots) | `openbao/` | `platform/openbao/b2-snapshots` |
 | `cnpg` (Barman) | `cnpg/platform/` | `platform/cnpg-system/b2` |
+| `etcd` (k3s etcd snapshots) | `etcd/` | `platform/kube-system/b2-etcd` (copied into dotfiles `secrets/platform-etcd-s3.env.age`, not an ExternalSecret) |
 
 `scripts/tofu-b2.sh` reads every credential for the one command and writes none
 to disk. The B2 key-manager key, the state passphrase and the state backend
@@ -145,6 +146,7 @@ scripts/tofu-b2.sh apply
    (the old key is deleted, the new one written to OpenBao).
 2. Force-sync the consumer's ExternalSecret:
    `kubectl -n <ns> annotate externalsecret <name> force-sync=$(date +%s) --overwrite`.
+3. For etcd: re-encrypt dotfiles secrets/platform-etcd-s3.env.age from that path (dotfiles PR) and merge; fleet-deploy restarts k3s one voter at a time.
 
 **Break-glass** (the key-manager key is lost or leaked):
 
