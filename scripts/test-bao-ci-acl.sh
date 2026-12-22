@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Prove what tenant-admin may do under auth/github-actions (bao-tenant.sh):
+# Prove what tenant-admin may do under auth/github-actions (bao-tenant.sh),
+# or auth/forgejo-actions with MOUNT=forgejo-actions:
 # write login roles that name one repository and grant only github-ci, and
 # nothing else on that mount.
 #
@@ -9,6 +10,7 @@
 #   export BAO_ADDR=https://bao.cloud.2143.me
 #   export BAO_TOKEN=$(bao token create -orphan -namespace=t-canary -policy=tenant-admin -ttl=10m -field=token)
 #   BAO_NAMESPACE=t-canary scripts/test-bao-ci-acl.sh
+#   BAO_NAMESPACE=t-canary MOUNT=forgejo-actions scripts/test-bao-ci-acl.sh
 #
 # -orphan matters when the parent token came from an OIDC login: a child token
 # created in t-canary inherits the parent's root-namespace identity entity, and
@@ -26,7 +28,8 @@ export BAO_ADDR BAO_TOKEN BAO_NAMESPACE
 
 AUD=https://bao.cloud.2143.me
 SUB='repo:x@1/y@2:ref:refs/heads/main'
-ROLES=auth/github-actions/role
+MOUNT="${MOUNT:-github-actions}"
+ROLES="auth/$MOUNT/role"
 fails=0
 
 policies="$(bao token lookup -field=policies 2>&1)"
@@ -96,10 +99,10 @@ refused "role as a JSON body with a list" bao write "$ROLES/acl-test-9" - <<JSON
 JSON
 
 # --- Refused: the mount ------------------------------------------------------
-refused "write auth/github-actions/config" bao write auth/github-actions/config bound_issuer=x
-refused "write sys/auth/github-actions/tune" bao write sys/auth/github-actions/tune max_lease_ttl=24h
-refused "bao auth tune github-actions/" bao auth tune -max-lease-ttl=24h github-actions/
-refused "disable github-actions/" bao auth disable github-actions
+refused "write auth/$MOUNT/config" bao write "auth/$MOUNT/config" bound_issuer=x
+refused "write sys/auth/$MOUNT/tune" bao write "sys/auth/$MOUNT/tune" max_lease_ttl=24h
+refused "bao auth tune $MOUNT/" bao auth tune -max-lease-ttl=24h "$MOUNT/"
+refused "disable $MOUNT/" bao auth disable "$MOUNT"
 refused "rewrite policy github-ci" bao policy write github-ci - <<'HCL'
 path "kv/*" { capabilities = ["read"] }
 HCL

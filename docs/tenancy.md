@@ -126,7 +126,8 @@ t-alice-argo    Argo only  platform-owned; Application root, alice's Application
 - **CI login:** GitHub Actions log in to `t-<t>` with GitHub's OIDC token through the JWT mount
   `github-actions/`, and read `kv/registry` and `kv/ci/*` with the policy `github-ci`. The tenant
   writes one role per repository; no GitHub secrets are needed (see
-  [CI: pushing from GitHub Actions](#ci-pushing-from-github-actions)).
+  [CI: pushing from GitHub Actions](#ci-pushing-from-github-actions)). Forgejo Actions on
+  git.2143.me do the same through `forgejo-actions/`.
 - **The API server:** reachable from tenant pods on 6443, and only that. CloudNativePG's instance
   manager reads its own `Cluster` object through the API, so a tenant-owned Postgres needs it; the
   rule is one ipBlock over the node mesh on one port, so kubelet, etcd and every other node service
@@ -183,10 +184,11 @@ t-alice-argo    Argo only  platform-owned; Application root, alice's Application
 - Reach anything on the tailnet except the API: port 6443, or capsule-proxy on port 30901, which
   answers `kubectl get ns` with the tenant's own namespaces only.
 - Change OpenBao auth methods, their config, policies or mounts, even in `t-<t>`. The one
-  exception is roles under `auth/github-actions/role/`, and `tenant-admin` accepts only roles that
+  exception is roles under `auth/github-actions/role/` and `auth/forgejo-actions/role/`, and
+  `tenant-admin` accepts only roles that
   are `role_type=jwt`, have this server as audience, name one repository in `bound_subject`, and
   grant exactly `github-ci` (`charts/tenant/files/bao-tenant.sh`; proven by
-  `scripts/test-bao-ci-acl.sh`).
+  `scripts/test-bao-ci-acl.sh`, with `MOUNT=forgejo-actions` for the Forgejo mount).
 
 ## Onboarding a friend
 
@@ -477,6 +479,15 @@ the runner already has `curl`, `jq` and `docker`:
 
 A run from any other ref than the one in `bound_subject` (a branch, a pull request) is refused at
 the login step.
+
+**From Forgejo Actions (git.2143.me).** The mount is `forgejo-actions/`, issuer
+`https://git.2143.me/api/actions`. Forgejo v17 sets the subject to
+`repo:<owner>-<ownerID>/<repo>-<repoID>:ref:refs/heads/main` for repositories that got Actions
+after v16 ([subject format](https://forgejo.org/docs/latest/user/actions/security-openid-connect/#subject-format));
+the ids are `.owner.id` and `.id` from `GET https://git.2143.me/api/v1/repos/<owner>/<repo>`. Write
+the role under `auth/forgejo-actions/role/<name>` with that subject. The job sets
+`enable-openid-connect: true` instead of `permissions: id-token: write`, and posts its token to
+`$BAO/auth/forgejo-actions/login`; everything else is as above.
 
 **4. Build a distroless image.** Build in a full image, run in a `gcr.io/distroless` one of the same
 Debian release, which has no shell or package manager and runs as UID 65532. Pin both by digest.

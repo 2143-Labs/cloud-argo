@@ -34,8 +34,9 @@
 #   * OIDC auth with role `tenant`, bound to Pocket ID group tenant-<tenant>,
 #     whose policy `tenant-admin` reads and writes `kv/` and nothing else:
 #     the auth mounts, roles and policies stay owner-only, with one narrow
-#     exception: GitHub Actions login roles (next item)
-#   * JWT auth `github-actions/` trusting GitHub Actions' OIDC tokens, and
+#     exception: CI login roles (next item)
+#   * JWT auth `github-actions/` trusting GitHub Actions' OIDC tokens, JWT
+#     auth `forgejo-actions/` trusting Forgejo Actions' on git.2143.me, and
 #     policy `github-ci` (read kv/registry and kv/ci/*). The tenant writes the
 #     roles, one per repository and branch; tenant-admin only accepts roles
 #     that grant github-ci (see the policy below and docs/tenancy.md)
@@ -231,8 +232,9 @@ say "auth oidc/config: written"
 # policy. Re-running this script rewrites the policy in place, which is how a
 # namespace created with the old "*" policy is fixed.
 #
-# The one exception: roles under auth/github-actions/role/, so a tenant can
-# let its own repositories' workflows read kv/registry and kv/ci/*. The
+# The one exception: roles under auth/github-actions/role/ and
+# auth/forgejo-actions/role/, so a tenant can let its own repositories'
+# workflows read kv/registry and kv/ci/*. The
 # parameter lists make every such role harmless:
 #   * role_type must be jwt (no OIDC redirect flow) and bound_audiences this
 #     server, so a token minted for another service never logs in here;
@@ -271,8 +273,27 @@ path "auth/github-actions/role/*" {
     "token_no_default_policy" = []
   }
 }
+path "auth/forgejo-actions/role/*" {
+  capabilities = ["create", "update", "delete", "list"]
+  required_parameters = ["role_type", "bound_audiences", "bound_subject", "user_claim", "token_policies"]
+  allowed_parameters = {
+    "role_type"               = ["jwt"]
+    "bound_audiences"         = ["https://bao.cloud.2143.me"]
+    "bound_subject"           = ["repo:*"]
+    "user_claim"              = []
+    "bound_claims"            = []
+    "bound_claims_type"       = []
+    "claim_mappings"          = []
+    "token_policies"          = ["github-ci"]
+    "token_ttl"               = []
+    "token_max_ttl"           = []
+    "token_explicit_max_ttl"  = []
+    "token_num_uses"          = []
+    "token_no_default_policy" = []
+  }
+}
 POLICY
-say "policy tenant-admin: written (kv/, github-actions roles)"
+say "policy tenant-admin: written (kv/, github-actions and forgejo-actions roles)"
 
 # Redirect URIs: the namespace-prefixed API path (CLI and direct API logins),
 # the root UI path, the UI path with ?namespace= (what the UI sends for a
@@ -328,10 +349,35 @@ path "kv/data/ci/*" {
 POLICY
 say "policy github-ci: written (read kv/registry, kv/ci/*)"
 
+# --- Forgejo Actions (JWT) -------------------------------------------------
+# The same contract as github-actions/ for workflows on git.2143.me: a job
+# with `enable-openid-connect: true` mints a token (issuer
+# https://git.2143.me/api/actions, audience https://bao.cloud.2143.me) and
+# logs in here. Forgejo (repos with Actions enabled after v16) sets sub to
+# repo:<owner>-<ownerID>/<repo>-<repoID>:ref:<ref>; the ids are on
+# /api/v1/repos/<owner>/<repo> (.owner.id, .id). The tenant writes the
+# roles; tenant-admin holds them to github-ci. The config write below needs
+# git.2143.me (home); if it is down, the previous config is kept and the
+# sync goes on.
+if bao auth list | awk '{print $1}' | grep -qx 'forgejo-actions/'; then
+  say "auth forgejo-actions/: present"
+else
+  bao auth enable -path=forgejo-actions -default-lease-ttl=5m -max-lease-ttl=15m jwt >/dev/null
+  say "auth forgejo-actions/: enabled"
+fi
+bao write sys/auth/forgejo-actions/tune default_lease_ttl=5m max_lease_ttl=15m >/dev/null
+if bao write auth/forgejo-actions/config \
+  oidc_discovery_url=https://git.2143.me/api/actions \
+  bound_issuer=https://git.2143.me/api/actions >/dev/null; then
+  say "auth forgejo-actions/config: written (issuer git.2143.me/api/actions, ttl 5m/15m)"
+else
+  say "auth forgejo-actions/config: NOT written (git.2143.me unreachable); previous config kept"
+fi
+
 # --- Example secrets -------------------------------------------------------
 # Two placeholder keys that show tenants where things go: kv/demo for app
 # secrets (read by pods through an ExternalSecret) and kv/ci/demo for values
-# GitHub Actions may read (policy github-ci). Created once, never overwritten,
+# GitHub or Forgejo Actions may read (policy github-ci). Created once, never overwritten,
 # like kv/registry; the values are not secret. A tenant that removes one with
 # `bao kv metadata delete` gets it back on the next sync.
 kv_example() {
@@ -343,7 +389,7 @@ kv_example() {
   fi
 }
 kv_example demo "App secrets go under kv/<app>; pods read them with an ExternalSecret (README, Secrets). Not readable by CI."
-kv_example ci/demo "Values GitHub Actions may read go under kv/ci/<name> (README, CI). Never put app secrets here."
+kv_example ci/demo "Values GitHub or Forgejo Actions may read go under kv/ci/<name> (README, CI). Never put app secrets here."
 
 # --- Registry credentials (REGISTRY_HOST set: registry.enabled) -------------
 # Created once, never overwritten: `-cas=0` only writes a key that has no
@@ -381,5 +427,5 @@ if [ -n "${REGISTRY_HOST:-}" ]; then
 fi
 
 say "Tenant ${TENANT} is configured in OpenBao namespace ${BAO_NS}."
-say "GitHub Actions log in at auth/github-actions in ${BAO_NS}, through roles the tenant writes (docs/tenancy.md, CI)."
+say "GitHub Actions log in at auth/github-actions, Forgejo Actions at auth/forgejo-actions, in ${BAO_NS}, through roles the tenant writes (docs/tenancy.md, CI)."
 say "Members of Pocket ID group ${GROUP} sign in at https://bao.cloud.2143.me/ui/ (namespace ${BAO_NS}, method OIDC, role tenant)."
