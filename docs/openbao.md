@@ -112,7 +112,7 @@ to `platform/<ns>/b2` (or `b2-*`) with the keys `AWS_ACCESS_KEY_ID` and
 | `mongo` (PBM) | `mongo` | `platform/mongo/b2` |
 | `openbao` (raft snapshots) | `openbao/` | `platform/openbao/b2-snapshots` |
 | `cnpg` (Barman) | `cnpg/platform/` | `platform/cnpg-system/b2` |
-| `etcd` (k3s etcd snapshots) | `etcd/` | `platform/kube-system/b2-etcd` (copied into dotfiles `secrets/platform-etcd-s3.env.age`, not an ExternalSecret) |
+| `etcd` (k3s etcd snapshots) | `etcd` | `platform/kube-system/b2-etcd` (copied into dotfiles `secrets/platform-etcd-s3.env.age`, not an ExternalSecret) |
 
 `scripts/tofu-b2.sh` reads every credential for the one command and writes none
 to disk. The B2 key-manager key, the state passphrase and the state backend
