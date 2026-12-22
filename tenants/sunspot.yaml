@@ -7,11 +7,9 @@ size: small
 # dotfiles-platform image on plat-nyc (custom.platform.registryTenants).
 registry: {enabled: true, node: plat-nyc, size: 5Gi}
 # sunspot.pet is a static zone on the platform's own cloud-dns (apex and * at
-# both edges), so these names reach the edge for HTTP-01 with no DNS change.
-# Always-on Deployment, not scale-to-zero: the routes are the tenant's own
-# HTTPRoute (tenant-sunspot deploy/site/httproute.yaml).
-hostnames: [sunspot.pet, www.sunspot.pet, flash.sunspot.pet]
-# *.sunspot.pet is a static cloud-dns zone (apex and * at both edges); its
-# certificates come from the native DNS-01 issuer. The apex is on DNS-01 too,
-# and `hostnames` above is emptied next.
+# both edges). Every sunspot.pet name is on native DNS-01, none on HTTP-01: the
+# apex has its own listener and certificate, www and flash use *.sunspot.pet.
+# Always-on Deployment, not scale-to-zero: the route is the tenant's own
+# HTTPRoute (tenant-sunspot deploy/site/httproute.yaml), which lists only the
+# apex, www and flash, so other *.sunspot.pet names get a 404.
 dns01Hostnames: ["*.sunspot.pet", sunspot.pet]
