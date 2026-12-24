@@ -78,6 +78,9 @@ true, so refuse it rather than silently ignoring it.
 {{- if ne (len (uniq .Values.dns01Hostnames)) (len .Values.dns01Hostnames) -}}
 {{- fail "tenant: dns01Hostnames entries must be unique" -}}
 {{- end -}}
+{{- if not (has .Values.dns01KeyAlgorithm (list "" "ECDSA")) -}}
+{{- fail (printf "tenant: dns01KeyAlgorithm %q must be \"\" or \"ECDSA\"" .Values.dns01KeyAlgorithm) -}}
+{{- end -}}
 {{- if and .Values.scaleToZero.hostnames (not (and .Values.scaleToZero.enabled .Values.wildcardTLS)) -}}
 {{- fail "tenant: scaleToZero.hostnames needs scaleToZero.enabled and wildcardTLS" -}}
 {{- end -}}

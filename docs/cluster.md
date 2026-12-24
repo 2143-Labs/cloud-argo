@@ -56,11 +56,13 @@ split-horizon rides the same path. Copy bulk data over TCP straight to a cloud n
 |UDP 51820|`plat-bos`, `plat-nyc`|`wg-plat`; WireGuard ignores anyone it has no key for|
 |UDP 51821|`plat-bos`, `plat-nyc`|`wg-home`; pite dials them, and WireGuard ignores anyone it has no key for|
 |UDP 41641|`plat-bos`, `plat-nyc`|tailscale direct paths|
+|UDP 2143|`plat-bos`, `plat-nyc`|Sunspot collar messages, forwarded to the tenant's Service at `10.43.0.143` (dotfiles `nixos/platform/sunspot-udp.nix`)|
 |TCP 7881, UDP 7882|all|LiveKit WebRTC media for Fluxer voice ([voice.md](voice.md)); `plat-home`'s pair is dst-nat'ed by the MikroTik|
 
 The API (6443) answers only on `wg-plat`, on `tailscale0`, and on `plat-home`'s LAN address
-for the owner's kubeconfig. The provider panel firewalls are not configured yet; their rules
-must allow the table above.
+for the owner's kubeconfig. `plat-bos` (Hostinger) and `plat-nyc` (Contabo) each also sit behind
+their provider's firewall, so a port opened only on the host is unreachable. Their rules are
+generated from dotfiles in `edge-tofu` (`bin/fleet-ports.sh`, then `bin/fleet.sh apply`).
 
 The only NodePort is capsule-proxy's 30901, on the cloud nodes. k3s runs kube-proxy with
 `nodeport-addresses` limited to the tailnet ranges, so no NodePort answers on a public address or
@@ -351,7 +353,7 @@ These are invariants. Breaking one needs a written reason in the change that doe
 |---|---|
 |Node definitions, WireGuard, k3s flags, edge nginx, gVisor, API OIDC, tailnet client, seal key|dotfiles `nixos/platform/` (`nodes.nix` holds every per-node fact)|
 |Home VM 150|`bigp-tofu/platform`|
-|Cloud VMs `plat-bos` (Hostinger) and `plat-nyc` (Contabo), and the Hostinger firewall|`edge-tofu/tofu/fleet`; firewall ports generated from dotfiles by `bin/fleet-ports.sh`. `plat-nyc` has no provider firewall|
+|Cloud VMs `plat-bos` (Hostinger) and `plat-nyc` (Contabo), and both providers' firewalls|`edge-tofu/tofu/fleet`; firewall ports generated from dotfiles by `bin/fleet-ports.sh`|
 |Everything in Kubernetes|this repository: `apps/`, `platform/`, `charts/tenant/`, `tenants/`|
 |Platform observability|`platform/observability/`, `platform/kube-state-metrics/`, `platform/alloy/`; `wg-home` in dotfiles `nixos/platform/`|
 |OpenBao procedures|[openbao.md](openbao.md)|

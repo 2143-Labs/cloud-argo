@@ -93,6 +93,11 @@ metadata:
     {{- include "tenant.labels" . | nindent 4 }}
   annotations:
     cert-manager.io/cluster-issuer: {{ .Values.edge.nativeDns01Issuer | quote }}
+    {{- if .Values.dns01KeyAlgorithm }}
+    cert-manager.io/private-key-algorithm: {{ .Values.dns01KeyAlgorithm | quote }}
+    # Explicit: cert-manager 1.22 changes the ECDSA default from 256 to 384.
+    cert-manager.io/private-key-size: "256"
+    {{- end }}
 spec:
   gatewayClassName: {{ .Values.edge.gatewayClass | quote }}
   listeners:

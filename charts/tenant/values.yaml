@@ -112,6 +112,12 @@ hostnames: []
 # *.<tenant>.<domain>).
 dns01Hostnames: []
 
+# Key type of the certificates for dns01Hostnames: "" is cert-manager's default
+# (RSA), "ECDSA" is P-256. ECDSA makes the served chain smaller, for clients that
+# limit its size. Changing it issues new certificates; the old ones serve until
+# those are ready.
+dns01KeyAlgorithm: ""
+
 # Serve *.<tenant>.<domain>. A wildcard certificate needs DNS-01 and two deSEC
 # changes per tenant (the *.<tenant>.cloud A record and a TXT policy for
 # _acme-challenge.<tenant>.cloud on the cert-manager token); the home
