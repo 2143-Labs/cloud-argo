@@ -13,3 +13,6 @@ registry: {enabled: true, node: plat-nyc, size: 5Gi}
 # HTTPRoute (tenant-sunspot deploy/site/httproute.yaml), which lists only the
 # apex, www and flash, so other *.sunspot.pet names get a 404.
 dns01Hostnames: ["*.sunspot.pet", sunspot.pet]
+# The collar's modem refuses certificate chains over about 4 kB. The RSA chain was
+# 4,059 bytes, so a slightly bigger renewal could have cut every collar off.
+dns01KeyAlgorithm: ECDSA
