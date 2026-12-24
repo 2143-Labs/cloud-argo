@@ -218,6 +218,16 @@ lives on that node (it must first be listed in the node's `custom.platform.regis
 dotfiles), `--no-merge` to leave the pull request open. Every other key in the
 contract (`tenants/README.md`) can be added to the file afterwards.
 
+When the repository `2143-Labs/tenant-<t>` exists on GitHub (within about five minutes), give
+Forgejo a copy of it, from a checkout of `2143-Labs/argo`:
+
+```bash
+scripts/forgejo-import.sh pull 2143-Labs/tenant-<t>
+```
+
+Forgejo then pulls it from GitHub every hour. Never add the topic `github-mirror` to it: that is
+for repositories copied the other way.
+
 Then everything converges without anyone typing more:
 
 - **Cloud cluster (Argo CD, wave 5):** the Capsule Tenant, the baseline, the tenant-wide quota, the
@@ -575,6 +585,9 @@ first one includes the image pull), and the Deployment returns to zero after its
 
 ## PR previews: tenant ApplicationSets and the GitHub App
 
+Tenant repositories live on GitHub on purpose, because the tenants are GitHub users. git.2143.me
+only keeps a read-only copy, so everything below reads and writes GitHub.
+
 A preview is an ApplicationSet in the tenant's own `t-<t>-argo` with Argo's `pullRequest`
 generator and a template that deploys the PR's image at `<site>-<number>.<t>.cloud.2143.me`. The
 controller runs once for the cluster and serves the tenant namespaces through three settings in
@@ -670,7 +683,9 @@ kubectl -n t-<t>-argo patch application <name> --type=merge -p '{"metadata":{"fi
 `platform/image-bumper` is one central CronJob in namespace `argocd` that keeps a tenant manifest's
 image tag equal to the newest build of the repository that publishes it. A push to the application
 repository then needs neither a credential in that repository nor a human editing the tenant's
-manifest: the platform writes the bump, with the App key it already holds.
+manifest: the platform writes the bump, with the App key it already holds. It works on GitHub only:
+tenant repositories live there, and image repositories that moved to git.2143.me (sunspot) are
+mirrored there, `build-<sha7>` tags included.
 
 **The contract, declared in the tenant manifest** — there is no central list to drift:
 

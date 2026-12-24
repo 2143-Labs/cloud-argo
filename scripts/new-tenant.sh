@@ -82,7 +82,7 @@ fi
 if [ -n "$GROUP" ] && ! [[ "$GROUP" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]]; then
   fail_usage "group must match ^[A-Za-z0-9][A-Za-z0-9_.-]*$"
 fi
-for cmd in git gh; do
+for cmd in git fj; do
   command -v "$cmd" >/dev/null 2>&1 || { echo "error: $cmd not found" >&2; exit 2; }
 done
 
@@ -126,12 +126,15 @@ branch="tenant-${NAME}"
 git -C "$wt" add "$file"
 git -C "$wt" commit -q -m "feat(tenants): add ${NAME} (${SIZE})"
 git -C "$wt" push -q origin "HEAD:refs/heads/${branch}"
-gh pr create -R 2143-Labs/cloud-argo --head "$branch" --base main \
-  --title "feat(tenants): add ${NAME} (${SIZE})" \
+# cloud-argo lives on git.2143.me; the tenant's own repository is on GitHub.
+created="$(fj pr create -H git.2143.me -r 2143-Labs/cloud-argo --head "$branch" --base main \
   --body "Adds tenant \`${NAME}\` (size ${SIZE}) with scripts/new-tenant.sh.
-The cloud cluster and the home cloud-tenants reconciler converge the rest."
+The cloud cluster and the home cloud-tenants reconciler converge the rest." \
+  "feat(tenants): add ${NAME} (${SIZE})")"
+printf '%s\n' "$created"
 if [ "$MERGE" -eq 1 ]; then
-  gh pr merge "$branch" -R 2143-Labs/cloud-argo --squash --admin --delete-branch
+  [[ "$created" =~ \#([0-9]+) ]] || { echo "error: no pull request number in fj's output; merge it by hand" >&2; exit 1; }
+  fj -H git.2143.me pr merge -C "$wt" "${BASH_REMATCH[1]}" --method squash -d
 fi
 
 group="${GROUP:-tenant-${NAME}-admin}"
