@@ -22,9 +22,11 @@ spec:
     enablePodAntiAffinity: true
     podAntiAffinityType: required
     topologyKey: kubernetes.io/hostname
+  # Under gVisor, a 500m CPU limit throttled sunspot-db until its probes failed
+  # and the primary failed over.
   resources:
-    requests: {cpu: 100m, memory: 256Mi}
-    limits: {cpu: 500m, memory: 768Mi}
+    requests: {cpu: 100m, memory: 640Mi}
+    limits: {cpu: 750m, memory: 640Mi}
   storage:
     size: 2Gi
     storageClass: local-path

@@ -165,11 +165,14 @@ t-alice-argo    Argo only  platform-owned; Application root, alice's Application
     writes into the tenant's `kv/` ([openbao.md](openbao.md#b2-keys-tofub2)).
   - **Connecting:** the application reads its URL from key `fqdn-uri` of the Secret
     `<cluster>-app`, which CloudNativePG creates. The Services `<cluster>-rw`, `-ro` and `-r` (port
-    5432) are ClusterIP: there is no public Postgres endpoint.
+    5432) are ClusterIP: there is no public Postgres endpoint. `kubectl port-forward` does not
+    reach a port in a gVisor pod; run `psql` or `pg_dump` with `kubectl exec` in the instance's
+    `postgres` container.
   - **Cost:** the cluster draws on the tenant's one quota. Two instances with 2 GiB each take 2
-    pods, 2 PVCs, 3 Services and about 5 Secrets. The example requests 100m CPU and 256Mi per
-    instance, with limits of 500m and 768Mi. The tenant sizes it within the quota; the operator
-    sets the quota and watches node capacity.
+    pods, 2 PVCs, 3 Services and about 5 Secrets. The example requests 100m CPU per instance with
+    a limit of 750m, and 640Mi of memory as both request and limit. In a `small` quota that leaves
+    room for the third instance a restore needs. The tenant sizes it within the quota; the
+    operator sets the quota and watches node capacity.
 
 ## What a tenant cannot do
 
