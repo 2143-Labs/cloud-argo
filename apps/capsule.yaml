@@ -47,5 +47,6 @@ spec:
     # `kubectl label --dry-run=server` against the live pods.
     managedNamespaceMetadata:
       labels:
+        2143.me/home-allowed: "true"
         pod-security.kubernetes.io/enforce: restricted
         pod-security.kubernetes.io/enforce-version: latest
