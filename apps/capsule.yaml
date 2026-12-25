@@ -1,4 +1,4 @@
-# Capsule, cloud nodes only. Capsule owns tenant namespaces, quotas and
+# Capsule owns tenant namespaces, quotas and
 # replication; gVisor and the pod/namespace guards stay native admission
 # policies in platform/policy.
 #

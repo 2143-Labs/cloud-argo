@@ -169,7 +169,8 @@ Argo CD syncs `apps/` from the `root` Application. Waves run in order:
 |5|`whoami`, `landing` (cloud.2143.me, CrowdSec-gated), `john2143` (juush, below), `tenants` (ApplicationSet: one `tenant-<name>` per `tenants/*.yaml`)|
 |6|`livekit` (Fluxer voice; [voice.md](voice.md))|
 
-Capsule and capsule-proxy run on the cloud nodes. Capsule owns tenant namespaces: a tenant creates
+Capsule has two replicas with required pod anti-affinity, one preferring `plat-home` and one on a
+cloud node; capsule-proxy runs on the cloud nodes. Capsule owns tenant namespaces: a tenant creates
 `t-<tenant>-<name>` itself, Capsule refuses more than `maxNamespaces` and enforces one quota across
 all of them, and it replicates the protected baseline (LimitRange, network policies, SecretStore)
 into each namespace. capsule-proxy fronts the API for tenants, so their `kubectl get ns` lists only
