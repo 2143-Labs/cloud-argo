@@ -32,6 +32,9 @@ spec:
     automated:
       prune: true
       selfHeal: true
+    managedNamespaceMetadata:
+      labels:
+        2143.me/home-allowed: "true"
     syncOptions:
       - CreateNamespace=true
       - ServerSideApply=true

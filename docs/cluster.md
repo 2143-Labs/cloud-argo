@@ -175,8 +175,12 @@ all of them, and it replicates the protected baseline (LimitRange, network polic
 into each namespace. capsule-proxy fronts the API for tenants, so their `kubectl get ns` lists only
 their own namespaces. [tenancy.md](tenancy.md) has the model.
 
-Only namespaces labelled `2143.me/home-allowed=true` may tolerate the home taint. OpenBao is one: it
-runs a raft voter on every node, `plat-home` included. Everything else runs on the cloud nodes.
+Only namespaces labelled `2143.me/home-allowed=true` may tolerate the home taint. OpenBao and MongoDB
+run a member on every node. The platform's controllers (KEDA, cert-manager, External Secrets,
+CloudNativePG, the MongoDB operator and one Capsule copy) prefer `plat-home` and restart on a cloud
+node about two minutes after it is lost. They do not move back by themselves:
+`kubectl -n <namespace> rollout restart deploy`. Public traffic, tenant pods and Argo CD stay on the
+cloud nodes.
 
 ### juush (john2143.com)
 
