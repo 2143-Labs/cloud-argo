@@ -1,4 +1,4 @@
-# Barman Cloud plugin 0.9.0 (CNPG-I object-store plugin), cloud nodes only.
+# Barman Cloud plugin 0.9.0 (CNPG-I object-store plugin).
 #
 # The plugin only registers a backup/restore implementation; it holds no state
 # itself. ObjectStore and Backup CRs created by tenants reference Secrets that
@@ -8,7 +8,19 @@ crds:
 
 nodeSelector:
   kubernetes.io/os: linux
-  2143.me/site: cloud
+
+# Prefer plat-home; if it is lost, restart on a cloud node after a minute.
+tolerations:
+  - {key: 2143.me/home, operator: Equal, value: "true", effect: NoSchedule}
+  - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 60}
+  - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 60}
+affinity:
+  nodeAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        preference:
+          matchExpressions:
+            - {key: 2143.me/site, operator: In, values: [home]}
 
 resources:
   requests:

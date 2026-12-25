@@ -14,20 +14,28 @@ crds:
 
 replicaCount: 2
 priorityClassName: system-cluster-critical
-nodeSelector:
-  2143.me/site: cloud
-# Preferred, not required: with 2 replicas on 2 cloud nodes, a required rule
-# would leave a rolling update's surge pod unschedulable.
+# Required so the two replicas land on two nodes: with preferred node
+# affinity for plat-home, preferred anti-affinity could put both there.
+# Three nodes can take the pods, so a rolling update still has room for its
+# extra pod.
+tolerations:
+  - {key: 2143.me/home, operator: Equal, value: "true", effect: NoSchedule}
+  - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 60}
+  - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 60}
 affinity:
-  podAntiAffinity:
+  nodeAffinity:
     preferredDuringSchedulingIgnoredDuringExecution:
       - weight: 100
-        podAffinityTerm:
-          topologyKey: kubernetes.io/hostname
-          labelSelector:
-            matchLabels:
-              app.kubernetes.io/name: capsule
-              app.kubernetes.io/instance: capsule
+        preference:
+          matchExpressions:
+            - {key: 2143.me/site, operator: In, values: [home]}
+  podAntiAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      - topologyKey: kubernetes.io/hostname
+        labelSelector:
+          matchLabels:
+            app.kubernetes.io/name: capsule
+            app.kubernetes.io/instance: capsule
 
 manager:
   resources:

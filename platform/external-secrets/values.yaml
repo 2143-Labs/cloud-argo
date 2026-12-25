@@ -1,4 +1,4 @@
-# External Secrets Operator 2.15.0, cloud nodes only.
+# External Secrets Operator 2.15.0.
 #
 # CRDs ship with the release (installCRDs). Argo CD installs the chart's crds/
 # directory itself and never prunes it, so a removed Application does not take
@@ -13,13 +13,21 @@ leaderElect: true
 # reconcile any ClusterSecretStore even if one is created with cluster rights.
 processClusterStore: false
 
-# No home toleration: the operator never runs on plat-home. The taint already
-# says so; the nodeSelector makes it obvious and keeps the controllers on the
-# same kind of node.
 global:
   nodeSelector:
     kubernetes.io/os: linux
-    2143.me/site: cloud
+  # Prefer plat-home; if it is lost, restart on a cloud node after a minute.
+  tolerations:
+    - {key: 2143.me/home, operator: Equal, value: "true", effect: NoSchedule}
+    - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 60}
+    - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 60}
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          preference:
+            matchExpressions:
+              - {key: 2143.me/site, operator: In, values: [home]}
 
 resources:
   requests:
