@@ -1,0 +1,67 @@
+# A tenant's own Postgres: two instances on two nodes, WAL and daily base backups
+# to an S3-compatible bucket. Nothing deploys this directory; copy both files into
+# your repository's deploy/ and replace `t-TENANT-web` and `BUCKET`, and the
+# endpoint if the bucket is not on Backblaze B2.
+# Rules, sizing and limits: docs/tenancy.md, "What a tenant gets", Postgres databases.
+#
+# The application reads its connection URL from key `fqdn-uri` of the Secret
+# `app-db-app`, which CloudNativePG creates.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: app-db
+  namespace: t-TENANT-web
+  annotations:
+    # An Argo prune must never delete the database. Remove it by hand.
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  instances: 2
+  primaryUpdateMethod: switchover
+  imageName: ghcr.io/cloudnative-pg/postgresql:16.6
+  affinity:
+    enablePodAntiAffinity: true
+    podAntiAffinityType: required
+    topologyKey: kubernetes.io/hostname
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {cpu: 500m, memory: 768Mi}
+  storage:
+    size: 2Gi
+    storageClass: local-path
+  bootstrap:
+    initdb: {database: app, owner: app}
+  postgresql:
+    pg_hba:
+      - host all all 0.0.0.0/0 scram-sha-256
+  # In-tree Barman, not the plugin (ObjectStore): the plugin's unix socket never
+  # appears on gVisor's 9p volume. CloudNativePG 1.32 removes in-tree Barman.
+  backup:
+    retentionPolicy: "14d"
+    barmanObjectStore:
+      destinationPath: s3://BUCKET/app-db
+      endpointURL: https://s3.us-east-005.backblazeb2.com
+      s3Credentials:
+        accessKeyId: {name: app-db-backup, key: AWS_ACCESS_KEY_ID}
+        secretAccessKey: {name: app-db-backup, key: AWS_SECRET_ACCESS_KEY}
+        region: {name: app-db-backup, key: REGION}
+      wal:
+        compression: gzip
+      data:
+        compression: gzip
+        jobs: 1
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: app-db-daily
+  namespace: t-TENANT-web
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  # six-field cron, seconds first, UTC: 04:27 every day
+  schedule: "0 27 4 * * *"
+  immediate: true
+  backupOwnerReference: self
+  cluster:
+    name: app-db
+  method: barmanObjectStore

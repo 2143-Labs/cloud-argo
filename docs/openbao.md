@@ -113,13 +113,15 @@ to `platform/<ns>/b2` (or `b2-*`) with the keys `AWS_ACCESS_KEY_ID` and
 | `openbao` (raft snapshots) | `openbao/` | `platform/openbao/b2-snapshots` |
 | `cnpg` (Barman) | `cnpg/platform/` | `platform/cnpg-system/b2` |
 | `etcd` (k3s etcd snapshots) | `etcd` | `platform/kube-system/b2-etcd` (copied into dotfiles `secrets/platform-etcd-s3.env.age`, not an ExternalSecret) |
+| `cnpg_sunspot` (tenant sunspot's Postgres) | `cnpg/sunspot/` | `platform/cnpg-system/b2-sunspot`, and the copy the tenant reads, `t-sunspot/kv/db-backup` (adds `REGION`) |
 
 `scripts/tofu-b2.sh` reads every credential for the one command and writes none
 to disk. The B2 key-manager key, the state passphrase and the state backend
 (home SeaweedFS, shared with edge-tofu) come from tailnet OpenBao
 (`consumers/cloud-argo/tofu-b2/*`, `consumers/edge/s3`). Platform OpenBao is
 reached with a 15-minute token from Kubernetes role `tofu-b2` (ServiceAccount
-`openbao/tofu-b2`, policy `tofu-b2`: only `platform/*/b2` and `platform/*/b2-*`).
+`openbao/tofu-b2`, policy `tofu-b2`: only `platform/*/b2`, `platform/*/b2-*` and
+each tenant copy by its full path, today `t-sunspot/kv/db-backup`).
 
 **Prerequisites:** a tailnet OpenBao session on arch
 (`ssh -t arch bao login -method=oidc`) and `kubectl --context platform-admin`.
@@ -139,6 +141,12 @@ scripts/tofu-b2.sh apply
 2. Add an ExternalSecret reading `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`
    from that path.
 3. Apply.
+
+For a tenant database, also add a `vault_kv_secret_v2` like `tenant_db_backup`,
+which writes the key into the tenant's own namespace. Before applying, add the
+tenant's `t-<t>/kv/data/<name>` and `t-<t>/kv/metadata/<name>` paths to policy
+`tofu-b2`, both in `scripts/bao-bootstrap.sh` and on the live platform OpenBao
+(`bao policy write tofu-b2 -` as a platform admin; it replaces the whole policy).
 
 **Rotate:**
 

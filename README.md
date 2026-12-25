@@ -32,6 +32,7 @@ charts/tenant/        the tenant chart (namespaces, quota, policy, AppProject)
 tenants/<name>.yaml   one values file per friend
 scripts/              OpenBao bootstrap/seed/tenant scripts, verify-tenant.sh
 examples/canary/      the canary tenant's workload
+examples/tenant-postgres/  a tenant's own Postgres, to copy into its repository
 docs/                 bootstrap, deferred components, versions, decisions
 ```
 

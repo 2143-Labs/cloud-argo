@@ -271,7 +271,7 @@ no platform Grafana or Mimir here.
 |---|---|---|
 |etcd (all Kubernetes state)|B2 `2143-labs-public-argo/etcd/`, plus local copies on each node|00:00 and 12:00, 28 kept (two weeks)|
 |OpenBao raft|B2 `2143-labs-public-argo/openbao/`|hourly at :15, 30 days|
-|CNPG databases|ObjectStore through the Barman plugin|per cluster; no platform database exists yet|
+|CNPG databases|Barman Cloud to the object store each cluster names; tenant clusters use the in-tree `barmanObjectStore`, because the Barman plugin's socket does not work under gVisor ([tenancy.md](tenancy.md#what-a-tenant-gets))|per cluster; no platform database exists yet|
 |Tenant PVCs|none|the tenant's responsibility|
 |MongoDB `mongo` (juush)|PBM to B2 `s3://2143-labs-public-argo/mongo`: nightly logical dump plus PITR oplog slices ([mongo.md](mongo.md#backups))|7 nightly dumps|
 |Pre-cutover DOKS juush volumes|DO snapshots `doks-files-pvc-juush-cutover-20261220`, `doks-mongo-pvc-juush-cutover-20261220` (nyc1, tag `juush-cutover`)|one-off, taken 2026-12-20 (the volumes themselves were deleted); keep until a PBM restore drill has passed|

@@ -24,6 +24,8 @@ locals {
     # k3s etcd snapshots (--etcd-s3-folder=etcd). k3s reads it from agenix platform-etcd-s3.env.age, not ESO: the snapshot key must work while the cluster is down.
     # No slash, as for mongo: k3s lists with its bare folder name, and "etcd/" refused that ("not entitled"), so nothing was pruned.
     etcd = { key_name = "platform-k3s-etcd", name_prefix = "etcd", path = "kube-system/b2-etcd" }
+    # Tenant sunspot's Postgres; the tenant reads the copy in tenant_db_backup below.
+    cnpg_sunspot = { key_name = "platform-cnpg-sunspot", name_prefix = "cnpg/sunspot/", path = "cnpg-system/b2-sunspot" }
   }
 }
 
@@ -51,5 +53,18 @@ resource "vault_kv_secret_v2" "consumer" {
   data_json = jsonencode({
     AWS_ACCESS_KEY_ID     = b2_application_key.consumer[each.key].application_key_id
     AWS_SECRET_ACCESS_KEY = b2_application_key.consumer[each.key].application_key
+  })
+}
+
+# A tenant's ExternalSecrets read only its own OpenBao namespace, so its backup
+# key is written there too. Policy tofu-b2 names this exact path.
+resource "vault_kv_secret_v2" "tenant_db_backup" {
+  namespace = "t-sunspot"
+  mount     = "kv"
+  name      = "db-backup"
+  data_json = jsonencode({
+    AWS_ACCESS_KEY_ID     = b2_application_key.consumer["cnpg_sunspot"].application_key_id
+    AWS_SECRET_ACCESS_KEY = b2_application_key.consumer["cnpg_sunspot"].application_key
+    REGION                = "us-east-005"
   })
 }
