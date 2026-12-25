@@ -141,6 +141,35 @@ t-alice-argo    Argo only  platform-owned; Application root, alice's Application
   so a tenant cannot impersonate it.
 - **Storage:** `local-path` only, within their quota. A volume lives on one node and is lost with
   it ([cluster.md](cluster.md#storage)).
+- **Postgres databases:** a tenant declares its own CloudNativePG `Cluster`, plus a
+  `ScheduledBackup` or a one-off `Backup`, in its repository. Copy
+  [`examples/tenant-postgres/`](../examples/tenant-postgres/); the working reference is
+  `deploy/logs/db.yaml` in `2143-Labs/tenant-timestone`.
+  - **Placement:** the pods run like every tenant pod (gVisor, PSA `restricted`, cloud nodes only)
+    on `local-path`. Use `instances: 2` with `affinity.enablePodAntiAffinity: true`,
+    `podAntiAffinityType: required` and `topologyKey: kubernetes.io/hostname`, which puts one
+    instance on `plat-bos` and one on `plat-nyc`. Losing a node loses that instance's volume; the
+    other instance keeps serving. The durable copy is the backup, not the volume.
+  - **Image:** pin `imageName: ghcr.io/cloudnative-pg/postgresql:16.6`.
+  - **Backups:** use the in-tree `spec.backup.barmanObjectStore` and a `ScheduledBackup` with
+    `method: barmanObjectStore`. Do not use the Barman plugin (`ObjectStore` in
+    `barmancloud.cnpg.io`): its unix socket never appears on gVisor's 9p volume, and archiving
+    fails with "wal archive plugin is not available". Upstream removes in-tree Barman in
+    CloudNativePG 1.32, so the operator must not go to 1.32 before tenant databases have another
+    backup method.
+  - **Backup credentials:** an ExternalSecret renders them from the tenant's `kv/` into a Secret
+    that `barmanObjectStore.s3Credentials` names (`accessKeyId`, `secretAccessKey`, `region`). The
+    tenant brings its own S3-compatible bucket, or asks the operator for a Backblaze B2 key
+    restricted to `cnpg/<tenant>/` in `2143-labs-public-argo` (endpoint
+    `https://s3.us-east-005.backblazeb2.com`, region `us-east-005`), which `tofu/b2` creates and
+    writes into the tenant's `kv/` ([openbao.md](openbao.md#b2-keys-tofub2)).
+  - **Connecting:** the application reads its URL from key `fqdn-uri` of the Secret
+    `<cluster>-app`, which CloudNativePG creates. The Services `<cluster>-rw`, `-ro` and `-r` (port
+    5432) are ClusterIP: there is no public Postgres endpoint.
+  - **Cost:** the cluster draws on the tenant's one quota. Two instances with 2 GiB each take 2
+    pods, 2 PVCs, 3 Services and about 5 Secrets. The example requests 100m CPU and 256Mi per
+    instance, with limits of 500m and 768Mi. The tenant sizes it within the quota; the operator
+    sets the quota and watches node capacity.
 
 ## What a tenant cannot do
 
@@ -164,8 +193,7 @@ t-alice-argo    Argo only  platform-owned; Application root, alice's Application
 - Raise its quota or widen its LimitRange. `tenant-workloads` grants only get, list and watch on
   those, the baseline objects belong to Capsule, and the AppProject blacklists them.
 - Write NetworkPolicies (read-only), or create cert-manager objects, EndpointSlices, Endpoints,
-  SecretStores, DaemonSets or `resource.k8s.io` device claims. CNPG is not available in tenant
-  namespaces yet.
+  SecretStores, DaemonSets or `resource.k8s.io` device claims.
 - Use KEDA beyond the HTTP add-on: no `ScaledJob`, `TriggerAuthentication` or
   `HTTPScaledObject`, no `authenticationRef`, and only the `cpu`, `memory` and `cron` triggers
   plus `external-push` to `keda-add-ons-http-external-scaler.keda:9090`

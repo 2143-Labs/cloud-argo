@@ -195,7 +195,8 @@ POLICY
 say "policy openbao-snapshot: written"
 
 # tofu-b2: scripts/tofu-b2.sh (tofu/b2) writes each B2 key straight to the
-# consumer's platform/<ns>/b2 or platform/<ns>/b2-* entry, and nothing else.
+# consumer's platform/<ns>/b2 or platform/<ns>/b2-* entry, and a tenant
+# database's key to that tenant's kv/db-backup, and nothing else.
 bao policy write tofu-b2 - >/dev/null <<'POLICY'
 path "platform/data/+/b2" {
   capabilities = ["create", "read", "update", "delete"]
@@ -207,6 +208,12 @@ path "platform/metadata/+/b2" {
   capabilities = ["read", "delete"]
 }
 path "platform/metadata/+/b2-*" {
+  capabilities = ["read", "delete"]
+}
+path "t-sunspot/kv/data/db-backup" {
+  capabilities = ["create", "read", "update", "delete"]
+}
+path "t-sunspot/kv/metadata/db-backup" {
   capabilities = ["read", "delete"]
 }
 POLICY
