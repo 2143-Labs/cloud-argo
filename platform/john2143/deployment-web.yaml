@@ -37,7 +37,7 @@ spec:
       terminationGracePeriodSeconds: 150
       containers:
         - name: john2143-com
-          image: ghcr.io/john2143/john2143.com:246
+          image: git.2143.me/2143-labs/john2143.com:246
           ports:
             - name: http
               containerPort: 3000
