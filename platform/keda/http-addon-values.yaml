@@ -4,11 +4,35 @@
 # interceptors; CPU is the scarce resource on the cloud nodes.
 operator:
   resources: {requests: {cpu: 20m, memory: 32Mi}}
+  # Prefer plat-home; if it is lost, restart on a cloud node after a minute.
+  tolerations:
+    - {key: 2143.me/home, operator: Equal, value: "true", effect: NoSchedule}
+    - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 60}
+    - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 60}
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          preference:
+            matchExpressions:
+              - {key: 2143.me/site, operator: In, values: [home]}
 scaler:
   replicas: 1
   resources:
     requests: {cpu: 50m, memory: 32Mi}
     limits: {cpu: "1", memory: 128Mi}
+  # Prefer plat-home; if it is lost, restart on a cloud node after a minute.
+  tolerations:
+    - {key: 2143.me/home, operator: Equal, value: "true", effect: NoSchedule}
+    - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 60}
+    - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 60}
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          preference:
+            matchExpressions:
+              - {key: 2143.me/site, operator: In, values: [home]}
 # In the request path of every scale-to-zero site: two replicas, never zero.
 interceptor:
   replicas: {min: 2, max: 4}
