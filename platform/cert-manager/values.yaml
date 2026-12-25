@@ -1,4 +1,4 @@
-# cert-manager v1.21.3 (chart + app version), cloud nodes only.
+# cert-manager v1.21.3 (chart + app version).
 #
 # crds.enabled: the CRDs ship with the release and are never pruned by a
 # Helm uninstall (keep: true) - deleting them would delete every Certificate
@@ -17,13 +17,23 @@ extraArgs:
   - --dns01-recursive-nameservers=1.1.1.1:53,8.8.8.8:53
   - --dns01-recursive-nameservers-only
 
-# Applied to every cert-manager component. plat-home carries the
-# 2143.me/home=true:NoSchedule taint, so pinning to the `cloud` site label
-# keeps certificates independent of the home node.
+# Applied to every cert-manager component.
 global:
   nodeSelector:
     kubernetes.io/os: linux
-    2143.me/site: cloud
+
+# Prefer plat-home; if it is lost, restart on a cloud node after a minute.
+tolerations:
+  - {key: 2143.me/home, operator: Equal, value: "true", effect: NoSchedule}
+  - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 60}
+  - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 60}
+affinity:
+  nodeAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        preference:
+          matchExpressions:
+            - {key: 2143.me/site, operator: In, values: [home]}
 
 resources:
   requests:
@@ -40,6 +50,18 @@ webhook:
       memory: 32Mi
     limits:
       memory: 128Mi
+  # Prefer plat-home; if it is lost, restart on a cloud node after a minute.
+  tolerations:
+    - {key: 2143.me/home, operator: Equal, value: "true", effect: NoSchedule}
+    - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 60}
+    - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 60}
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          preference:
+            matchExpressions:
+              - {key: 2143.me/site, operator: In, values: [home]}
 
 cainjector:
   resources:
@@ -48,6 +70,18 @@ cainjector:
       memory: 64Mi
     limits:
       memory: 256Mi
+  # Prefer plat-home; if it is lost, restart on a cloud node after a minute.
+  tolerations:
+    - {key: 2143.me/home, operator: Equal, value: "true", effect: NoSchedule}
+    - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 60}
+    - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 60}
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          preference:
+            matchExpressions:
+              - {key: 2143.me/site, operator: In, values: [home]}
 
 startupapicheck:
   resources:

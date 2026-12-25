@@ -44,10 +44,18 @@ spec:
           # ExternalSecret in platform/desec-webhook-secrets/ creates it.
           secretsNames:
             - desec-io-dns
-          # Cloud nodes only: plat-home is tainted 2143.me/home and sits on the
-          # home LAN.
-          nodeSelector:
-            2143.me/site: cloud
+          # Prefer plat-home; if it is lost, restart on a cloud node after a minute.
+          tolerations:
+            - {key: 2143.me/home, operator: Equal, value: "true", effect: NoSchedule}
+            - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 60}
+            - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 60}
+          affinity:
+            nodeAffinity:
+              preferredDuringSchedulingIgnoredDuringExecution:
+                - weight: 100
+                  preference:
+                    matchExpressions:
+                      - {key: 2143.me/site, operator: In, values: [home]}
     - repoURL: https://git.2143.me/2143-Labs/cloud-argo.git
       targetRevision: main
       path: platform/desec-webhook-secrets

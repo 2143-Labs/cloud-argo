@@ -38,8 +38,18 @@ spec:
         image:
           repository: ghcr.io/2143-labs/cert-manager-webhook-desec
           tag: 64ff8a288f7a04386ddfa917224e263589e8b74c
-        nodeSelector:
-          2143.me/site: cloud
+        # Prefer plat-home; if it is lost, restart on a cloud node after a minute.
+        tolerations:
+          - {key: 2143.me/home, operator: Equal, value: "true", effect: NoSchedule}
+          - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 60}
+          - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 60}
+        affinity:
+          nodeAffinity:
+            preferredDuringSchedulingIgnoredDuringExecution:
+              - weight: 100
+                preference:
+                  matchExpressions:
+                    - {key: 2143.me/site, operator: In, values: [home]}
   destination:
     server: https://kubernetes.default.svc
     namespace: cert-manager

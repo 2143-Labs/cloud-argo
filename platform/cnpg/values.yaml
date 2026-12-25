@@ -1,16 +1,25 @@
-# CloudNativePG operator 0.29.2, cloud nodes only.
+# CloudNativePG operator 0.29.2.
 #
 # clusterWide: reconcile Cluster resources in every namespace (tenant
 # databases), not only cnpg-system.
 config:
   clusterWide: true
 
-# The operator must not run on plat-home. The taint already blocks it; the
-# selector makes the placement explicit and keeps the control plane on cloud
-# nodes with the rest of the platform controllers.
 nodeSelector:
   kubernetes.io/os: linux
-  2143.me/site: cloud
+
+# Prefer plat-home; if it is lost, restart on a cloud node after a minute.
+tolerations:
+  - {key: 2143.me/home, operator: Equal, value: "true", effect: NoSchedule}
+  - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 60}
+  - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 60}
+affinity:
+  nodeAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        preference:
+          matchExpressions:
+            - {key: 2143.me/site, operator: In, values: [home]}
 
 resources:
   requests:
