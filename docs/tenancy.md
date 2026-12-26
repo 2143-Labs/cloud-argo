@@ -89,7 +89,7 @@ t-alice-argo    Argo only  platform-owned; Application root, alice's Application
   That includes reading and writing Secrets **in their own namespaces**, which are the tenant's
   own secrets, and nothing cluster-scoped. It does not cover cert-manager kinds, DaemonSets,
   NetworkPolicy writes, EndpointSlice writes or SecretStore writes.
-  CloudNativePG is granted: `clusters`, `scheduledbackups` and `backups` in `postgresql.cnpg.io`,
+  CloudNativePG is granted: `clusters`, `scheduledbackups`, `backups` and `databases` in `postgresql.cnpg.io`,
   plus `objectstores` in `barmancloud.cnpg.io` — the backup plugin's own group, not the operator's —
   all namespaced onto the tenant's own namespaces, so a tenant runs its own Postgres with the
   operator doing the pod and PVC work. The operator is cluster-wide; the tenant never reaches another
