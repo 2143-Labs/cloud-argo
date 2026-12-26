@@ -84,7 +84,7 @@ rules:
   # ObjectStores are what a Cluster's pluginConfiguration references, and
   # backups/scheduledbackups are what the tenant schedules.
   - apiGroups: [postgresql.cnpg.io]
-    resources: [clusters, scheduledbackups, backups]
+    resources: [clusters, scheduledbackups, backups, databases]
     verbs: [get, list, watch, create, update, patch, delete, deletecollection]
   # ObjectStore is the plugin's kind, in the plugin's own group: an entry for
   # `objectstores` under postgresql.cnpg.io looks right and grants nothing,

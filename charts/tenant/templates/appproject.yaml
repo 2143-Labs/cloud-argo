@@ -111,6 +111,8 @@ spec:
       kind: ScheduledBackup
     - group: postgresql.cnpg.io
       kind: Backup
+    - group: postgresql.cnpg.io
+      kind: Database
     - group: barmancloud.cnpg.io
       kind: ObjectStore
     - group: keda.sh
